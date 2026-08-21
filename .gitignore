@@ -1,0 +1,22 @@
+# Local environment variables and secrets
+.env
+
+# Compiled output
+/bin/
+/dist/
+*.exe
+*.test
+
+# Test and profiling output
+coverage.out
+*.prof
+
+# Logs
+*.log
+
+# OS files
+.DS_Store
+
+# Editor-specific settings
+.idea/
+.vscode/
