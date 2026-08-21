@@ -59,6 +59,14 @@ type Class struct {
 	ID          int32  `json:"id"`
 	Name        string `json:"name"`
 	Description string `json:"description"`
+	TotalSeats  int32  `json:"total_seats"`
+	SeatsTaken  int32  `json:"seats_taken"`
+}
+
+type Enrollment struct {
+	StudentID  int32              `json:"student_id"`
+	ClassID    int32              `json:"class_id"`
+	EnrolledAt pgtype.Timestamptz `json:"enrolled_at"`
 }
 
 type Student struct {

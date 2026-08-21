@@ -19,7 +19,7 @@ INSERT INTO classes (
     $1,
     $2
 )
-RETURNING id, name, description
+RETURNING id, name, description, total_seats, seats_taken
 `
 
 type CreateClassParams struct {
@@ -30,7 +30,13 @@ type CreateClassParams struct {
 func (q *Queries) CreateClass(ctx context.Context, arg CreateClassParams) (Class, error) {
 	row := q.db.QueryRow(ctx, createClass, arg.Name, arg.Description)
 	var i Class
-	err := row.Scan(&i.ID, &i.Name, &i.Description)
+	err := row.Scan(
+		&i.ID,
+		&i.Name,
+		&i.Description,
+		&i.TotalSeats,
+		&i.SeatsTaken,
+	)
 	return i, err
 }
 
@@ -101,7 +107,7 @@ func (q *Queries) EnrollStudentInUniv(ctx context.Context, arg EnrollStudentInUn
 }
 
 const getClass = `-- name: GetClass :one
-SELECT id, name, description
+SELECT id, name, description, total_seats, seats_taken
 FROM classes
 WHERE id = $1
 `
@@ -109,7 +115,13 @@ WHERE id = $1
 func (q *Queries) GetClass(ctx context.Context, classID int32) (Class, error) {
 	row := q.db.QueryRow(ctx, getClass, classID)
 	var i Class
-	err := row.Scan(&i.ID, &i.Name, &i.Description)
+	err := row.Scan(
+		&i.ID,
+		&i.Name,
+		&i.Description,
+		&i.TotalSeats,
+		&i.SeatsTaken,
+	)
 	return i, err
 }
 
@@ -133,7 +145,7 @@ func (q *Queries) GetStudent(ctx context.Context, studentID int32) (Student, err
 }
 
 const listClasses = `-- name: ListClasses :many
-SELECT id, name, description
+SELECT id, name, description, total_seats, seats_taken
 FROM classes
 WHERE (
     $1::text = ''
@@ -159,7 +171,13 @@ func (q *Queries) ListClasses(ctx context.Context, arg ListClassesParams) ([]Cla
 	var items []Class
 	for rows.Next() {
 		var i Class
-		if err := rows.Scan(&i.ID, &i.Name, &i.Description); err != nil {
+		if err := rows.Scan(
+			&i.ID,
+			&i.Name,
+			&i.Description,
+			&i.TotalSeats,
+			&i.SeatsTaken,
+		); err != nil {
 			return nil, err
 		}
 		items = append(items, i)
