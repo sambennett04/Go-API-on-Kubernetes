@@ -35,14 +35,16 @@ func (app *application) mount() http.Handler {
 		w.Write([]byte("all good!"))
 	})
 
-	studentService := students.NewService(repo.New(app.db))
+	queries := repo.New(app.db)
+
+	studentService := students.NewService(queries)
 	studentHandler := students.NewHandler(studentService)
 	r.Get("/students", studentHandler.ListStudents)
 	r.Post("/students", studentHandler.EnrollStudentInUniv)
 	r.Get("/students/{student_id}", studentHandler.GetStudent)
 	r.Delete("/students/{student_id}", studentHandler.DeleteStudent)
 
-	classService := classes.NewService(repo.New(app.db))
+	classService := classes.NewService(queries)
 	classHandler := classes.NewHandler(classService)
 	r.Get("/classes", classHandler.ListClasses)
 	r.Get("/classes/{class_id}", classHandler.GetClass)
