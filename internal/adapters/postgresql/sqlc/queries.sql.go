@@ -11,6 +11,42 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 )
 
+const createClass = `-- name: CreateClass :one
+INSERT INTO classes (
+    name,
+    description
+) VALUES (
+    $1,
+    $2
+)
+RETURNING id, name, description
+`
+
+type CreateClassParams struct {
+	Name        string `json:"name"`
+	Description string `json:"description"`
+}
+
+func (q *Queries) CreateClass(ctx context.Context, arg CreateClassParams) (Class, error) {
+	row := q.db.QueryRow(ctx, createClass, arg.Name, arg.Description)
+	var i Class
+	err := row.Scan(&i.ID, &i.Name, &i.Description)
+	return i, err
+}
+
+const deleteClass = `-- name: DeleteClass :execrows
+DELETE FROM classes
+WHERE id = $1
+`
+
+func (q *Queries) DeleteClass(ctx context.Context, classID int32) (int64, error) {
+	result, err := q.db.Exec(ctx, deleteClass, classID)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
 const deleteStudent = `-- name: DeleteStudent :execrows
 DELETE FROM students
 WHERE id = $1
@@ -64,6 +100,19 @@ func (q *Queries) EnrollStudentInUniv(ctx context.Context, arg EnrollStudentInUn
 	return i, err
 }
 
+const getClass = `-- name: GetClass :one
+SELECT id, name, description
+FROM classes
+WHERE id = $1
+`
+
+func (q *Queries) GetClass(ctx context.Context, classID int32) (Class, error) {
+	row := q.db.QueryRow(ctx, getClass, classID)
+	var i Class
+	err := row.Scan(&i.ID, &i.Name, &i.Description)
+	return i, err
+}
+
 const getStudent = `-- name: GetStudent :one
 SELECT id, first_name, last_name, classification, date_of_birth
 FROM students
@@ -81,6 +130,44 @@ func (q *Queries) GetStudent(ctx context.Context, studentID int32) (Student, err
 		&i.DateOfBirth,
 	)
 	return i, err
+}
+
+const listClasses = `-- name: ListClasses :many
+SELECT id, name, description
+FROM classes
+WHERE (
+    $1::text = ''
+    OR name ILIKE '%' || $1::text || '%'
+)
+ORDER BY id
+LIMIT $3
+OFFSET $2
+`
+
+type ListClassesParams struct {
+	Name         string `json:"name"`
+	ResultOffset int32  `json:"result_offset"`
+	ResultLimit  int32  `json:"result_limit"`
+}
+
+func (q *Queries) ListClasses(ctx context.Context, arg ListClassesParams) ([]Class, error) {
+	rows, err := q.db.Query(ctx, listClasses, arg.Name, arg.ResultOffset, arg.ResultLimit)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []Class
+	for rows.Next() {
+		var i Class
+		if err := rows.Scan(&i.ID, &i.Name, &i.Description); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
 }
 
 const listStudents = `-- name: ListStudents :many

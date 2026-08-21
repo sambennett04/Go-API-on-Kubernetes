@@ -8,11 +8,13 @@ import (
 	"github.com/go-chi/chi/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 	repo "github.com/sambennett04/students/internal/adapters/postgresql/sqlc"
+	"github.com/sambennett04/students/internal/classes"
 	"github.com/sambennett04/students/internal/students"
 
 	"github.com/go-chi/chi/v5/middleware"
 )
 
+// mount builds the API router and wires each route to its dependencies.
 func (app *application) mount() http.Handler {
 	//initialize new Chi router
 	r := chi.NewRouter()
@@ -39,6 +41,13 @@ func (app *application) mount() http.Handler {
 	r.Post("/students", studentHandler.EnrollStudentInUniv)
 	r.Get("/students/{student_id}", studentHandler.GetStudent)
 	r.Delete("/students/{student_id}", studentHandler.DeleteStudent)
+
+	classService := classes.NewService(repo.New(app.db))
+	classHandler := classes.NewHandler(classService)
+	r.Get("/classes", classHandler.ListClasses)
+	r.Get("/classes/{class_id}", classHandler.GetClass)
+	r.Post("/classes", classHandler.CreateClass)
+	r.Delete("/classes/{class_id}", classHandler.DeleteClass)
 
 	//return Chi router for use as server's http handler
 	return r

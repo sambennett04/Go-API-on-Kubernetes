@@ -32,3 +32,33 @@ INSERT INTO students (
     sqlc.arg(classification)
 )
 RETURNING *;
+
+-- name: ListClasses :many
+SELECT *
+FROM classes
+WHERE (
+    sqlc.arg(name)::text = ''
+    OR name ILIKE '%' || sqlc.arg(name)::text || '%'
+)
+ORDER BY id
+LIMIT sqlc.arg(result_limit)
+OFFSET sqlc.arg(result_offset);
+
+-- name: GetClass :one
+SELECT *
+FROM classes
+WHERE id = sqlc.arg(class_id);
+
+-- name: CreateClass :one
+INSERT INTO classes (
+    name,
+    description
+) VALUES (
+    sqlc.arg(name),
+    sqlc.arg(description)
+)
+RETURNING *;
+
+-- name: DeleteClass :execrows
+DELETE FROM classes
+WHERE id = sqlc.arg(class_id);

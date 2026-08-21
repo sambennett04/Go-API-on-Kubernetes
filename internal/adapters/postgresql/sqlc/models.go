@@ -55,6 +55,12 @@ func (ns NullStudentClassification) Value() (driver.Value, error) {
 	return string(ns.StudentClassification), nil
 }
 
+type Class struct {
+	ID          int32  `json:"id"`
+	Name        string `json:"name"`
+	Description string `json:"description"`
+}
+
 type Student struct {
 	ID             int32                 `json:"id"`
 	FirstName      string                `json:"first_name"`
