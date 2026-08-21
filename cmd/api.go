@@ -31,12 +31,16 @@ func (app *application) mount() http.Handler {
 	r.Use(middleware.Timeout(60 * time.Second))
 
 	// Register HTTP routes and their handlers to Chi router.
+
+	//health
 	r.Get("/health", func(w http.ResponseWriter, r *http.Request) {
 		w.Write([]byte("all good!"))
 	})
 
+	// Create a shared SQLC query set backed by the database connection pool.
 	queries := repo.New(app.db)
 
+	//students
 	studentService := students.NewService(queries)
 	studentHandler := students.NewHandler(studentService)
 	r.Get("/students", studentHandler.ListStudents)
@@ -44,6 +48,7 @@ func (app *application) mount() http.Handler {
 	r.Get("/students/{student_id}", studentHandler.GetStudent)
 	r.Delete("/students/{student_id}", studentHandler.DeleteStudent)
 
+	//classes
 	classService := classes.NewService(queries)
 	classHandler := classes.NewHandler(classService)
 	r.Get("/classes", classHandler.ListClasses)

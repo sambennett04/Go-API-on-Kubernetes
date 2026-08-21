@@ -4,10 +4,10 @@ import (
 	"errors"
 	"log"
 	"net/http"
-	"strconv"
 	"strings"
 
 	"github.com/go-chi/chi/v5"
+	"github.com/sambennett04/students/internal/httpx"
 	"github.com/sambennett04/students/internal/json"
 )
 
@@ -45,7 +45,7 @@ func (h *handler) ListClasses(w http.ResponseWriter, r *http.Request) {
 
 // GetClass handles GET /classes/{class_id}.
 func (h *handler) GetClass(w http.ResponseWriter, r *http.Request) {
-	classID, err := parseID(chi.URLParam(r, "class_id"))
+	classID, err := httpx.ParseID(chi.URLParam(r, "class_id"))
 	if err != nil {
 		http.Error(w, "invalid class id", http.StatusBadRequest)
 		return
@@ -92,7 +92,7 @@ func (h *handler) CreateClass(w http.ResponseWriter, r *http.Request) {
 
 // DeleteClass handles DELETE /classes/{class_id}.
 func (h *handler) DeleteClass(w http.ResponseWriter, r *http.Request) {
-	classID, err := parseID(chi.URLParam(r, "class_id"))
+	classID, err := httpx.ParseID(chi.URLParam(r, "class_id"))
 	if err != nil {
 		http.Error(w, "invalid class id", http.StatusBadRequest)
 		return
@@ -114,12 +114,12 @@ func (h *handler) DeleteClass(w http.ResponseWriter, r *http.Request) {
 
 // parseListClassesInput parses class filters and pagination from a request.
 func parseListClassesInput(r *http.Request) (ListClassesInput, error) {
-	limit, err := parseQueryInt32(r, "limit", 20)
+	limit, err := httpx.ParseQueryInt32(r, "limit", 20)
 	if err != nil || limit <= 0 {
 		return ListClassesInput{}, ErrInvalidPagination
 	}
 
-	offset, err := parseQueryInt32(r, "offset", 0)
+	offset, err := httpx.ParseQueryInt32(r, "offset", 0)
 	if err != nil || offset < 0 {
 		return ListClassesInput{}, ErrInvalidPagination
 	}
@@ -129,25 +129,4 @@ func parseListClassesInput(r *http.Request) (ListClassesInput, error) {
 		Limit:  limit,
 		Offset: offset,
 	}, nil
-}
-
-// parseQueryInt32 parses an optional base-10 query parameter.
-func parseQueryInt32(r *http.Request, key string, defaultValue int32) (int32, error) {
-	value := r.URL.Query().Get(key)
-	if value == "" {
-		return defaultValue, nil
-	}
-
-	parsed, err := strconv.ParseInt(value, 10, 32)
-	return int32(parsed), err
-}
-
-// parseID parses a positive 32-bit resource ID.
-func parseID(value string) (int32, error) {
-	parsed, err := strconv.ParseInt(value, 10, 32)
-	if err != nil || parsed <= 0 {
-		return 0, errors.New("invalid id")
-	}
-
-	return int32(parsed), nil
 }
