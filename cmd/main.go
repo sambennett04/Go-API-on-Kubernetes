@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5/pgxpool"
+	"github.com/joho/godotenv"
 	"github.com/sambennett04/students/internal/env"
 )
 
@@ -17,7 +18,11 @@ func main() {
 	defer cancel()
 
 	//configuration
-	//go.env for loading enviornment variables into my package
+	//load secrets from .env into environment
+	godotenv.Load()
+
+	//Load configuration from environment variables, with defaults.
+	//Eventually address should be configurable from env
 	cfg := config{
 		addr: ":8080",
 		db: dbConfig{
@@ -48,14 +53,15 @@ func main() {
 
 	logger.Info("connected to database")
 
-	//API or application or backend
+	// Initialize the application with its configuration and database pool.
 	api := &application{
 		config: cfg,
 		db:     pool,
 	}
 
+	// buld and mount top level http handler (Chi Router) and start api server
 	if err := api.run(api.mount()); err != nil {
-		slog.Error("server fialed to start", "error", err)
+		slog.Error("server failed to start", "error", err)
 		os.Exit(1)
 	}
 }

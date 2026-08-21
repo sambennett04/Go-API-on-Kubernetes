@@ -7,7 +7,49 @@ package repo
 
 import (
 	"context"
+
+	"github.com/jackc/pgx/v5/pgtype"
 )
+
+const enrollStudentInUniv = `-- name: EnrollStudentInUniv :one
+INSERT INTO students (
+    first_name,
+    last_name,
+    date_of_birth,
+    classification
+) VALUES (
+    $1,
+    $2,
+    $3,
+    $4
+)
+RETURNING id, first_name, last_name, classification, date_of_birth
+`
+
+type EnrollStudentInUnivParams struct {
+	FirstName      string                `json:"first_name"`
+	LastName       string                `json:"last_name"`
+	DateOfBirth    pgtype.Date           `json:"date_of_birth"`
+	Classification StudentClassification `json:"classification"`
+}
+
+func (q *Queries) EnrollStudentInUniv(ctx context.Context, arg EnrollStudentInUnivParams) (Student, error) {
+	row := q.db.QueryRow(ctx, enrollStudentInUniv,
+		arg.FirstName,
+		arg.LastName,
+		arg.DateOfBirth,
+		arg.Classification,
+	)
+	var i Student
+	err := row.Scan(
+		&i.ID,
+		&i.FirstName,
+		&i.LastName,
+		&i.Classification,
+		&i.DateOfBirth,
+	)
+	return i, err
+}
 
 const listStudents = `-- name: ListStudents :many
 SELECT id, first_name, last_name, classification, date_of_birth FROM students

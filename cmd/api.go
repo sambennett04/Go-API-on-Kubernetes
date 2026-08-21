@@ -13,11 +13,11 @@ import (
 	"github.com/go-chi/chi/v5/middleware"
 )
 
-// mount
 func (app *application) mount() http.Handler {
+	//initialize new Chi router
 	r := chi.NewRouter()
 
-	// A good base middleware stack
+	// initalize Middleware
 	r.Use(middleware.RequestID)              // used for rate limiting
 	r.Use(middleware.ClientIPFromRemoteAddr) // used for rate limiting, analytics and tracing
 	r.Use(middleware.Logger)                 //
@@ -28,6 +28,7 @@ func (app *application) mount() http.Handler {
 	// processing should be stopped.
 	r.Use(middleware.Timeout(60 * time.Second))
 
+	// Register HTTP routes and their handlers to Chi router.
 	r.Get("/health", func(w http.ResponseWriter, r *http.Request) {
 		w.Write([]byte("all good!"))
 	})
@@ -35,14 +36,14 @@ func (app *application) mount() http.Handler {
 	studentService := students.NewService(repo.New(app.db))
 	studentHandler := students.NewHandler(studentService)
 	r.Get("/students", studentHandler.ListStudents)
+	r.Post("/students", studentHandler.EnrollStudentInUniv)
 
-	//http.ListenAndServe(":3333", r)
-
+	//return Chi router for use as server's http handler
 	return r
 }
 
-// run
 func (app *application) run(h http.Handler) error {
+	//create new http server and activate it to listen on [addr]
 	srv := &http.Server{
 		Addr:         app.config.addr,
 		Handler:      h,
@@ -68,5 +69,5 @@ type config struct {
 }
 
 type dbConfig struct {
-	dsn string //string containing secrets needed to conenct to the db
+	dsn string //string containing secret string needed to conenct to the db
 }

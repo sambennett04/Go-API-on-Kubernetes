@@ -9,6 +9,7 @@ import (
 )
 
 type Querier interface {
+	EnrollStudentInUniv(ctx context.Context, arg EnrollStudentInUnivParams) (Student, error)
 	ListStudents(ctx context.Context) ([]Student, error)
 }
 
