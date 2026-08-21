@@ -11,23 +11,43 @@ import (
 	"testing"
 	"time"
 
+	"github.com/go-chi/chi/v5"
 	"github.com/jackc/pgx/v5/pgtype"
 	repo "github.com/sambennett04/students/internal/adapters/postgresql/sqlc"
 )
 
 type fakeService struct {
-	listStudentsFn        func(context.Context) ([]repo.Student, error)
+	listStudentsFn        func(context.Context, ListStudentsInput) ([]repo.Student, error)
+	getStudentFn          func(context.Context, int32) (repo.Student, error)
+	deleteStudentFn       func(context.Context, int32) error
 	enrollStudentInUnivFn func(context.Context, EnrollStudentInput) (repo.Student, error)
 }
 
 func (f *fakeService) ListStudents(
 	ctx context.Context,
+	input ListStudentsInput,
 ) ([]repo.Student, error) {
 	if f.listStudentsFn == nil {
 		panic("ListStudents should not be called")
 	}
 
-	return f.listStudentsFn(ctx)
+	return f.listStudentsFn(ctx, input)
+}
+
+func (f *fakeService) GetStudent(ctx context.Context, studentID int32) (repo.Student, error) {
+	if f.getStudentFn == nil {
+		panic("GetStudent should not be called")
+	}
+
+	return f.getStudentFn(ctx, studentID)
+}
+
+func (f *fakeService) DeleteStudent(ctx context.Context, studentID int32) error {
+	if f.deleteStudentFn == nil {
+		panic("DeleteStudent should not be called")
+	}
+
+	return f.deleteStudentFn(ctx, studentID)
 }
 
 func (f *fakeService) EnrollStudentInUniv(
@@ -57,7 +77,10 @@ func TestHandler_ListStudents(t *testing.T) {
 	}
 
 	service := &fakeService{
-		listStudentsFn: func(ctx context.Context) ([]repo.Student, error) {
+		listStudentsFn: func(ctx context.Context, input ListStudentsInput) ([]repo.Student, error) {
+			if input != (ListStudentsInput{Limit: 20}) {
+				t.Errorf("expected default list input; got %+v", input)
+			}
 			return want, nil
 		},
 	}
@@ -105,7 +128,7 @@ func TestHandler_ListStudents(t *testing.T) {
 func TestHandler_ListStudents_ServiceError(t *testing.T) {
 	serviceCalled := false
 	service := &fakeService{
-		listStudentsFn: func(context.Context) ([]repo.Student, error) {
+		listStudentsFn: func(context.Context, ListStudentsInput) ([]repo.Student, error) {
 			serviceCalled = true
 			return nil, errors.New("service unavailable")
 		},
@@ -312,5 +335,193 @@ func TestHandler_EnrollStudentInUniv_ServiceError(t *testing.T) {
 			http.StatusInternalServerError,
 			response.StatusCode,
 		)
+	}
+}
+
+// verifies that list query parameters are converted into service input.
+func TestHandler_ListStudents_QueryParameters(t *testing.T) {
+	wantInput := ListStudentsInput{Name: "Ada", Limit: 35, Offset: 10}
+	serviceCalled := false
+	service := &fakeService{
+		listStudentsFn: func(_ context.Context, input ListStudentsInput) ([]repo.Student, error) {
+			serviceCalled = true
+			if input != wantInput {
+				t.Errorf("expected input %+v; got %+v", wantInput, input)
+			}
+			return []repo.Student{}, nil
+		},
+	}
+
+	handler := NewHandler(service)
+	request := httptest.NewRequest(http.MethodGet, "/students?name=%20Ada%20&limit=35&offset=10", nil)
+	recorder := httptest.NewRecorder()
+
+	handler.ListStudents(recorder, request)
+
+	if !serviceCalled {
+		t.Fatal("expected ListStudents service method to be called")
+	}
+	if recorder.Code != http.StatusOK {
+		t.Errorf("expected status %d; got %d", http.StatusOK, recorder.Code)
+	}
+}
+
+// verifies that invalid list query parameters return 400 without calling the service.
+func TestHandler_ListStudents_InvalidQueryParameters(t *testing.T) {
+	tests := []string{
+		"/students?limit=0",
+		"/students?limit=invalid",
+		"/students?offset=-1",
+		"/students?offset=invalid",
+	}
+
+	for _, target := range tests {
+		t.Run(target, func(t *testing.T) {
+			handler := NewHandler(&fakeService{})
+			request := httptest.NewRequest(http.MethodGet, target, nil)
+			recorder := httptest.NewRecorder()
+
+			handler.ListStudents(recorder, request)
+
+			if recorder.Code != http.StatusBadRequest {
+				t.Errorf("expected status %d; got %d", http.StatusBadRequest, recorder.Code)
+			}
+		})
+	}
+}
+
+// verifies that a student lookup delegates the ID and returns the student as JSON.
+func TestHandler_GetStudent(t *testing.T) {
+	want := repo.Student{ID: 7, FirstName: "Ada", LastName: "Lovelace"}
+	service := &fakeService{
+		getStudentFn: func(_ context.Context, studentID int32) (repo.Student, error) {
+			if studentID != want.ID {
+				t.Errorf("expected student ID %d; got %d", want.ID, studentID)
+			}
+			return want, nil
+		},
+	}
+
+	handler := NewHandler(service)
+	router := chi.NewRouter()
+	router.Get("/students/{student_id}", handler.GetStudent)
+	request := httptest.NewRequest(http.MethodGet, "/students/7", nil)
+	recorder := httptest.NewRecorder()
+
+	router.ServeHTTP(recorder, request)
+
+	if recorder.Code != http.StatusOK {
+		t.Fatalf("expected status %d; got %d", http.StatusOK, recorder.Code)
+	}
+	var got repo.Student
+	if err := json.NewDecoder(recorder.Body).Decode(&got); err != nil {
+		t.Fatalf("decode response body: %v", err)
+	}
+	if !reflect.DeepEqual(got, want) {
+		t.Errorf("expected student %+v; got %+v", want, got)
+	}
+}
+
+// verifies lookup validation and not-found responses.
+func TestHandler_GetStudent_Errors(t *testing.T) {
+	tests := []struct {
+		name       string
+		studentID  string
+		service    *fakeService
+		wantStatus int
+	}{
+		{name: "invalid ID", studentID: "invalid", service: &fakeService{}, wantStatus: http.StatusBadRequest},
+		{
+			name:      "not found",
+			studentID: "9",
+			service: &fakeService{getStudentFn: func(context.Context, int32) (repo.Student, error) {
+				return repo.Student{}, ErrStudentNotFound
+			}},
+			wantStatus: http.StatusNotFound,
+		},
+	}
+
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			handler := NewHandler(test.service)
+			router := chi.NewRouter()
+			router.Get("/students/{student_id}", handler.GetStudent)
+			request := httptest.NewRequest(http.MethodGet, "/students/"+test.studentID, nil)
+			recorder := httptest.NewRecorder()
+
+			router.ServeHTTP(recorder, request)
+
+			if recorder.Code != test.wantStatus {
+				t.Errorf("expected status %d; got %d", test.wantStatus, recorder.Code)
+			}
+		})
+	}
+}
+
+// verifies that student deletion delegates the ID and returns 204.
+func TestHandler_DeleteStudent(t *testing.T) {
+	serviceCalled := false
+	service := &fakeService{
+		deleteStudentFn: func(_ context.Context, studentID int32) error {
+			serviceCalled = true
+			if studentID != 7 {
+				t.Errorf("expected student ID 7; got %d", studentID)
+			}
+			return nil
+		},
+	}
+
+	handler := NewHandler(service)
+	router := chi.NewRouter()
+	router.Delete("/students/{student_id}", handler.DeleteStudent)
+	request := httptest.NewRequest(http.MethodDelete, "/students/7", nil)
+	recorder := httptest.NewRecorder()
+
+	router.ServeHTTP(recorder, request)
+
+	if !serviceCalled {
+		t.Fatal("expected DeleteStudent service method to be called")
+	}
+	if recorder.Code != http.StatusNoContent {
+		t.Errorf("expected status %d; got %d", http.StatusNoContent, recorder.Code)
+	}
+	if recorder.Body.Len() != 0 {
+		t.Errorf("expected empty response body; got %q", recorder.Body.String())
+	}
+}
+
+// verifies deletion validation and not-found responses.
+func TestHandler_DeleteStudent_Errors(t *testing.T) {
+	tests := []struct {
+		name       string
+		studentID  string
+		service    *fakeService
+		wantStatus int
+	}{
+		{name: "invalid ID", studentID: "0", service: &fakeService{}, wantStatus: http.StatusBadRequest},
+		{
+			name:      "not found",
+			studentID: "9",
+			service: &fakeService{deleteStudentFn: func(context.Context, int32) error {
+				return ErrStudentNotFound
+			}},
+			wantStatus: http.StatusNotFound,
+		},
+	}
+
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			handler := NewHandler(test.service)
+			router := chi.NewRouter()
+			router.Delete("/students/{student_id}", handler.DeleteStudent)
+			request := httptest.NewRequest(http.MethodDelete, "/students/"+test.studentID, nil)
+			recorder := httptest.NewRecorder()
+
+			router.ServeHTTP(recorder, request)
+
+			if recorder.Code != test.wantStatus {
+				t.Errorf("expected status %d; got %d", test.wantStatus, recorder.Code)
+			}
+		})
 	}
 }

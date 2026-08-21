@@ -9,8 +9,10 @@ import (
 )
 
 type Querier interface {
+	DeleteStudent(ctx context.Context, studentID int32) (int64, error)
 	EnrollStudentInUniv(ctx context.Context, arg EnrollStudentInUnivParams) (Student, error)
-	ListStudents(ctx context.Context) ([]Student, error)
+	GetStudent(ctx context.Context, studentID int32) (Student, error)
+	ListStudents(ctx context.Context, arg ListStudentsParams) ([]Student, error)
 }
 
 var _ Querier = (*Queries)(nil)

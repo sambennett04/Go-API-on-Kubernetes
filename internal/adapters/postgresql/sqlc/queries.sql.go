@@ -11,6 +11,19 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 )
 
+const deleteStudent = `-- name: DeleteStudent :execrows
+DELETE FROM students
+WHERE id = $1
+`
+
+func (q *Queries) DeleteStudent(ctx context.Context, studentID int32) (int64, error) {
+	result, err := q.db.Exec(ctx, deleteStudent, studentID)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
 const enrollStudentInUniv = `-- name: EnrollStudentInUniv :one
 INSERT INTO students (
     first_name,
@@ -51,12 +64,46 @@ func (q *Queries) EnrollStudentInUniv(ctx context.Context, arg EnrollStudentInUn
 	return i, err
 }
 
-const listStudents = `-- name: ListStudents :many
-SELECT id, first_name, last_name, classification, date_of_birth FROM students
+const getStudent = `-- name: GetStudent :one
+SELECT id, first_name, last_name, classification, date_of_birth
+FROM students
+WHERE id = $1
 `
 
-func (q *Queries) ListStudents(ctx context.Context) ([]Student, error) {
-	rows, err := q.db.Query(ctx, listStudents)
+func (q *Queries) GetStudent(ctx context.Context, studentID int32) (Student, error) {
+	row := q.db.QueryRow(ctx, getStudent, studentID)
+	var i Student
+	err := row.Scan(
+		&i.ID,
+		&i.FirstName,
+		&i.LastName,
+		&i.Classification,
+		&i.DateOfBirth,
+	)
+	return i, err
+}
+
+const listStudents = `-- name: ListStudents :many
+SELECT id, first_name, last_name, classification, date_of_birth
+FROM students
+WHERE (
+    $1::text = ''
+    OR first_name ILIKE '%' || $1::text || '%'
+    OR last_name ILIKE '%' || $1::text || '%'
+)
+ORDER BY id
+LIMIT $3
+OFFSET $2
+`
+
+type ListStudentsParams struct {
+	Name         string `json:"name"`
+	ResultOffset int32  `json:"result_offset"`
+	ResultLimit  int32  `json:"result_limit"`
+}
+
+func (q *Queries) ListStudents(ctx context.Context, arg ListStudentsParams) ([]Student, error) {
+	rows, err := q.db.Query(ctx, listStudents, arg.Name, arg.ResultOffset, arg.ResultLimit)
 	if err != nil {
 		return nil, err
 	}

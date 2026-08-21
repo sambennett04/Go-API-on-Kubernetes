@@ -2,12 +2,28 @@ package students
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"time"
 
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
 	repo "github.com/sambennett04/students/internal/adapters/postgresql/sqlc"
 )
+
+var (
+	// ErrStudentNotFound indicates that a requested student does not exist.
+	ErrStudentNotFound = errors.New("student not found")
+	// ErrInvalidPagination indicates invalid list pagination values.
+	ErrInvalidPagination = errors.New("invalid pagination")
+)
+
+// ListStudentsInput contains filters and pagination for listing students.
+type ListStudentsInput struct {
+	Name   string
+	Limit  int32
+	Offset int32
+}
 
 type EnrollStudentInput struct {
 	FirstName      string
@@ -19,27 +35,67 @@ type EnrollStudentInput struct {
 // Service defines the student-related business operations available to callers,
 // such as the HTTP handler layer.
 type Service interface {
-	ListStudents(ctx context.Context) ([]repo.Student, error)
+	ListStudents(ctx context.Context, input ListStudentsInput) ([]repo.Student, error)
+	GetStudent(ctx context.Context, studentID int32) (repo.Student, error)
+	DeleteStudent(ctx context.Context, studentID int32) error
 	EnrollStudentInUniv(ctx context.Context, input EnrollStudentInput) (repo.Student, error)
+}
+
+type repository interface {
+	ListStudents(ctx context.Context, arg repo.ListStudentsParams) ([]repo.Student, error)
+	GetStudent(ctx context.Context, studentID int32) (repo.Student, error)
+	DeleteStudent(ctx context.Context, studentID int32) (int64, error)
+	EnrollStudentInUniv(ctx context.Context, arg repo.EnrollStudentInUnivParams) (repo.Student, error)
 }
 
 // svc implements Service and injected repository dependency shared by all its service methods.
 type svc struct {
-	repo repo.Querier
+	repo repository
 }
 
 // NewService creates a student service with its repository dependency.
 // returning service causes the compiler to verify that *svc satisfies the Service interface
-func NewService(repo repo.Querier) Service {
+func NewService(repo repository) Service {
 	return &svc{repo: repo}
 }
 
-// retrieves all students from the repository.
-func (s *svc) ListStudents(ctx context.Context) ([]repo.Student, error) {
-	return s.repo.ListStudents(ctx)
+// ListStudents validates list options and retrieves matching students.
+func (s *svc) ListStudents(ctx context.Context, input ListStudentsInput) ([]repo.Student, error) {
+	if input.Limit <= 0 || input.Offset < 0 {
+		return nil, ErrInvalidPagination
+	}
+
+	return s.repo.ListStudents(ctx, repo.ListStudentsParams{
+		Name:         input.Name,
+		ResultLimit:  input.Limit,
+		ResultOffset: input.Offset,
+	})
 }
 
-// enrolls a single student in the universitry via repository
+// GetStudent retrieves one student by ID.
+func (s *svc) GetStudent(ctx context.Context, studentID int32) (repo.Student, error) {
+	student, err := s.repo.GetStudent(ctx, studentID)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return repo.Student{}, ErrStudentNotFound
+	}
+
+	return student, err
+}
+
+// DeleteStudent removes one student by ID.
+func (s *svc) DeleteStudent(ctx context.Context, studentID int32) error {
+	rowsAffected, err := s.repo.DeleteStudent(ctx, studentID)
+	if err != nil {
+		return err
+	}
+	if rowsAffected == 0 {
+		return ErrStudentNotFound
+	}
+
+	return nil
+}
+
+// EnrollStudentInUniv enrolls a student through the repository.
 func (s *svc) EnrollStudentInUniv(ctx context.Context, input EnrollStudentInput) (repo.Student, error) {
 	params := repo.EnrollStudentInUnivParams{
 		FirstName:      input.FirstName,
@@ -50,7 +106,7 @@ func (s *svc) EnrollStudentInUniv(ctx context.Context, input EnrollStudentInput)
 	return s.repo.EnrollStudentInUniv(ctx, params)
 }
 
-// helper function for guaranteeing classification entered via HTTP request is valid
+// parseClassification converts and validates a student classification.
 func parseClassification(value string) (repo.StudentClassification, error) {
 	classification := repo.StudentClassification(value)
 

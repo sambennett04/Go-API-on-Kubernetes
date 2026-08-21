@@ -37,6 +37,8 @@ func (app *application) mount() http.Handler {
 	studentHandler := students.NewHandler(studentService)
 	r.Get("/students", studentHandler.ListStudents)
 	r.Post("/students", studentHandler.EnrollStudentInUniv)
+	r.Get("/students/{student_id}", studentHandler.GetStudent)
+	r.Delete("/students/{student_id}", studentHandler.DeleteStudent)
 
 	//return Chi router for use as server's http handler
 	return r

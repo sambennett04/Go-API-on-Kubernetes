@@ -1,33 +1,84 @@
 package students
 
 import (
+	"errors"
 	"log"
 	"net/http"
+	"strconv"
+	"strings"
 	"time"
 
+	"github.com/go-chi/chi/v5"
 	"github.com/sambennett04/students/internal/json"
 )
 
-// creates a student HTTP handler with its service dependency (shared by all route handlers, like List Students).
+// NewHandler creates a student HTTP handler with its service dependency.
 func NewHandler(service Service) *handler {
 	return &handler{
 		service: service,
 	}
 }
 
-// ListStudents handles GET /students.
+// ListStudents handles GET /students with optional filtering and pagination.
 func (h *handler) ListStudents(w http.ResponseWriter, r *http.Request) {
-	// call the service to list students
-	students, err := h.service.ListStudents(r.Context())
+	input, err := parseListStudentsInput(r)
+	if err != nil {
+		http.Error(w, "invalid query parameters", http.StatusBadRequest)
+		return
+	}
+
+	students, err := h.service.ListStudents(r.Context(), input)
 	if err != nil {
 		log.Println(err)
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return
 	}
 
-	// return JSON in an HTTP response
 	json.Write(w, http.StatusOK, students)
+}
 
+// GetStudent handles GET /students/{student_id}.
+func (h *handler) GetStudent(w http.ResponseWriter, r *http.Request) {
+	studentID, err := parseID(chi.URLParam(r, "student_id"))
+	if err != nil {
+		http.Error(w, "invalid student id", http.StatusBadRequest)
+		return
+	}
+
+	student, err := h.service.GetStudent(r.Context(), studentID)
+	if errors.Is(err, ErrStudentNotFound) {
+		http.Error(w, err.Error(), http.StatusNotFound)
+		return
+	}
+	if err != nil {
+		log.Println(err)
+		http.Error(w, err.Error(), http.StatusInternalServerError)
+		return
+	}
+
+	json.Write(w, http.StatusOK, student)
+}
+
+// DeleteStudent handles DELETE /students/{student_id}.
+func (h *handler) DeleteStudent(w http.ResponseWriter, r *http.Request) {
+	studentID, err := parseID(chi.URLParam(r, "student_id"))
+	if err != nil {
+		http.Error(w, "invalid student id", http.StatusBadRequest)
+		return
+	}
+
+	err = h.service.DeleteStudent(r.Context(), studentID)
+	if errors.Is(err, ErrStudentNotFound) {
+		http.Error(w, err.Error(), http.StatusNotFound)
+		return
+	}
+	if err != nil {
+		log.Println(err)
+		http.Error(w, err.Error(), http.StatusInternalServerError)
+		return
+	}
+
+	w.WriteHeader(http.StatusNoContent)
 }
 
 // EnrollStudentInUniv handles POST /students
@@ -77,4 +128,44 @@ type enrollStudentRequest struct {
 	LastName       string `json:"last_name"`
 	DateOfBirth    string `json:"date_of_birth"`
 	Classification string `json:"classification"`
+}
+
+// parseListStudentsInput parses student filters and pagination from a request.
+func parseListStudentsInput(r *http.Request) (ListStudentsInput, error) {
+	limit, err := parseQueryInt32(r, "limit", 20)
+	if err != nil || limit <= 0 {
+		return ListStudentsInput{}, ErrInvalidPagination
+	}
+
+	offset, err := parseQueryInt32(r, "offset", 0)
+	if err != nil || offset < 0 {
+		return ListStudentsInput{}, ErrInvalidPagination
+	}
+
+	return ListStudentsInput{
+		Name:   strings.TrimSpace(r.URL.Query().Get("name")),
+		Limit:  limit,
+		Offset: offset,
+	}, nil
+}
+
+// parseQueryInt32 parses an optional base-10 query parameter.
+func parseQueryInt32(r *http.Request, key string, defaultValue int32) (int32, error) {
+	value := r.URL.Query().Get(key)
+	if value == "" {
+		return defaultValue, nil
+	}
+
+	parsed, err := strconv.ParseInt(value, 10, 32)
+	return int32(parsed), err
+}
+
+// parseID parses a positive 32-bit resource ID.
+func parseID(value string) (int32, error) {
+	parsed, err := strconv.ParseInt(value, 10, 32)
+	if err != nil || parsed <= 0 {
+		return 0, errors.New("invalid id")
+	}
+
+	return int32(parsed), nil
 }

@@ -1,5 +1,23 @@
 -- name: ListStudents :many
-SELECT * FROM students;
+SELECT *
+FROM students
+WHERE (
+    sqlc.arg(name)::text = ''
+    OR first_name ILIKE '%' || sqlc.arg(name)::text || '%'
+    OR last_name ILIKE '%' || sqlc.arg(name)::text || '%'
+)
+ORDER BY id
+LIMIT sqlc.arg(result_limit)
+OFFSET sqlc.arg(result_offset);
+
+-- name: GetStudent :one
+SELECT *
+FROM students
+WHERE id = sqlc.arg(student_id);
+
+-- name: DeleteStudent :execrows
+DELETE FROM students
+WHERE id = sqlc.arg(student_id);
 
 -- name: EnrollStudentInUniv :one
 INSERT INTO students (

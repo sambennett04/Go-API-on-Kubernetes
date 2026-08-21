@@ -2,15 +2,20 @@ package students
 
 import (
 	"context"
+	"errors"
 	"testing"
 	"time"
 
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
 	repo "github.com/sambennett04/students/internal/adapters/postgresql/sqlc"
 )
 
 type fakeQuerier struct {
 	enrollStudentInUnivFn func(context.Context, repo.EnrollStudentInUnivParams) (repo.Student, error)
+	listStudentsFn        func(context.Context, repo.ListStudentsParams) ([]repo.Student, error)
+	getStudentFn          func(context.Context, int32) (repo.Student, error)
+	deleteStudentFn       func(context.Context, int32) (int64, error)
 }
 
 func (f *fakeQuerier) EnrollStudentInUniv(
@@ -24,8 +29,28 @@ func (f *fakeQuerier) EnrollStudentInUniv(
 	return f.enrollStudentInUnivFn(ctx, params)
 }
 
-func (f *fakeQuerier) ListStudents(context.Context) ([]repo.Student, error) {
-	panic("ListStudents should not be called")
+func (f *fakeQuerier) ListStudents(ctx context.Context, params repo.ListStudentsParams) ([]repo.Student, error) {
+	if f.listStudentsFn == nil {
+		panic("ListStudents should not be called")
+	}
+
+	return f.listStudentsFn(ctx, params)
+}
+
+func (f *fakeQuerier) GetStudent(ctx context.Context, studentID int32) (repo.Student, error) {
+	if f.getStudentFn == nil {
+		panic("GetStudent should not be called")
+	}
+
+	return f.getStudentFn(ctx, studentID)
+}
+
+func (f *fakeQuerier) DeleteStudent(ctx context.Context, studentID int32) (int64, error) {
+	if f.deleteStudentFn == nil {
+		panic("DeleteStudent should not be called")
+	}
+
+	return f.deleteStudentFn(ctx, studentID)
 }
 
 // verifies that service input is converted into the expected SQLC parameters.
@@ -73,5 +98,113 @@ func TestService_EnrollStudentInUniv(t *testing.T) {
 
 	if !repositoryCalled {
 		t.Error("expected repository EnrollStudentInUniv method to be called")
+	}
+}
+
+// verifies list input validation and SQLC parameter conversion.
+func TestService_ListStudents(t *testing.T) {
+	wantInput := ListStudentsInput{Name: "Ada", Limit: 35, Offset: 10}
+	repositoryCalled := false
+	repository := &fakeQuerier{
+		listStudentsFn: func(_ context.Context, params repo.ListStudentsParams) ([]repo.Student, error) {
+			repositoryCalled = true
+			wantParams := repo.ListStudentsParams{Name: "Ada", ResultLimit: 35, ResultOffset: 10}
+			if params != wantParams {
+				t.Errorf("expected repository params %+v; got %+v", wantParams, params)
+			}
+			return []repo.Student{{ID: 1}}, nil
+		},
+	}
+
+	students, err := NewService(repository).ListStudents(context.Background(), wantInput)
+	if err != nil {
+		t.Fatalf("ListStudents returned an unexpected error: %v", err)
+	}
+	if !repositoryCalled {
+		t.Fatal("expected repository ListStudents method to be called")
+	}
+	if len(students) != 1 || students[0].ID != 1 {
+		t.Errorf("expected repository students; got %+v", students)
+	}
+}
+
+// verifies invalid pagination is rejected before repository coordination.
+func TestService_ListStudents_InvalidPagination(t *testing.T) {
+	tests := []ListStudentsInput{
+		{Limit: 0, Offset: 0},
+		{Limit: -1, Offset: 0},
+		{Limit: 20, Offset: -1},
+	}
+
+	for _, input := range tests {
+		_, err := NewService(&fakeQuerier{}).ListStudents(context.Background(), input)
+		if !errors.Is(err, ErrInvalidPagination) {
+			t.Errorf("expected ErrInvalidPagination for %+v; got %v", input, err)
+		}
+	}
+}
+
+// verifies student lookup coordinates with the repository and returns its result.
+func TestService_GetStudent(t *testing.T) {
+	want := repo.Student{ID: 7}
+	repository := &fakeQuerier{
+		getStudentFn: func(_ context.Context, studentID int32) (repo.Student, error) {
+			if studentID != want.ID {
+				t.Errorf("expected student ID %d; got %d", want.ID, studentID)
+			}
+			return want, nil
+		},
+	}
+
+	got, err := NewService(repository).GetStudent(context.Background(), want.ID)
+	if err != nil {
+		t.Fatalf("GetStudent returned an unexpected error: %v", err)
+	}
+	if got != want {
+		t.Errorf("expected student %+v; got %+v", want, got)
+	}
+}
+
+// verifies repository no-row errors become the service not-found error.
+func TestService_GetStudent_NotFound(t *testing.T) {
+	repository := &fakeQuerier{
+		getStudentFn: func(context.Context, int32) (repo.Student, error) {
+			return repo.Student{}, pgx.ErrNoRows
+		},
+	}
+
+	_, err := NewService(repository).GetStudent(context.Background(), 7)
+	if !errors.Is(err, ErrStudentNotFound) {
+		t.Errorf("expected ErrStudentNotFound; got %v", err)
+	}
+}
+
+// verifies deletion coordinates with the repository and detects missing students.
+func TestService_DeleteStudent(t *testing.T) {
+	tests := []struct {
+		name    string
+		rows    int64
+		wantErr error
+	}{
+		{name: "deleted", rows: 1},
+		{name: "not found", rows: 0, wantErr: ErrStudentNotFound},
+	}
+
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			repository := &fakeQuerier{
+				deleteStudentFn: func(_ context.Context, studentID int32) (int64, error) {
+					if studentID != 7 {
+						t.Errorf("expected student ID 7; got %d", studentID)
+					}
+					return test.rows, nil
+				},
+			}
+
+			err := NewService(repository).DeleteStudent(context.Background(), 7)
+			if !errors.Is(err, test.wantErr) {
+				t.Errorf("expected error %v; got %v", test.wantErr, err)
+			}
+		})
 	}
 }
