@@ -68,6 +68,13 @@ func TestService_EnrollStudentInUniv(t *testing.T) {
 			params repo.EnrollStudentInUnivParams,
 		) (repo.Student, error) {
 			repositoryCalled = true
+			if params.FirstName != "Ada" {
+				t.Errorf("expected first name %q; got %q", "Ada", params.FirstName)
+			}
+
+			if params.LastName != "Lovelace" {
+				t.Errorf("expected last name %q; got %q", "Lovelace", params.LastName)
+			}
 
 			if params.DateOfBirth != wantDate {
 				t.Errorf("expected date of birth %+v; got %+v", wantDate, params.DateOfBirth)
@@ -87,8 +94,8 @@ func TestService_EnrollStudentInUniv(t *testing.T) {
 
 	service := NewService(repository)
 	_, err := service.EnrollStudentInUniv(context.Background(), EnrollStudentInput{
-		FirstName:      "Ada",
-		LastName:       "Lovelace",
+		FirstName:      " Ada ",
+		LastName:       " Lovelace ",
 		DateOfBirth:    parsedDate,
 		Classification: repo.StudentClassificationFreshman,
 	})
@@ -98,6 +105,43 @@ func TestService_EnrollStudentInUniv(t *testing.T) {
 
 	if !repositoryCalled {
 		t.Error("expected repository EnrollStudentInUniv method to be called")
+	}
+}
+
+// verifies every required enrollment field is validated before repository coordination.
+func TestService_EnrollStudentInUniv_InvalidInput(t *testing.T) {
+	validInput := EnrollStudentInput{
+		FirstName:      "Ada",
+		LastName:       "Lovelace",
+		DateOfBirth:    time.Date(2001, time.April, 15, 0, 0, 0, 0, time.UTC),
+		Classification: repo.StudentClassificationFreshman,
+	}
+
+	tests := []struct {
+		name  string
+		input EnrollStudentInput
+	}{
+		{name: "missing first name", input: EnrollStudentInput{
+			LastName: validInput.LastName, DateOfBirth: validInput.DateOfBirth, Classification: validInput.Classification,
+		}},
+		{name: "missing last name", input: EnrollStudentInput{
+			FirstName: validInput.FirstName, DateOfBirth: validInput.DateOfBirth, Classification: validInput.Classification,
+		}},
+		{name: "missing date of birth", input: EnrollStudentInput{
+			FirstName: validInput.FirstName, LastName: validInput.LastName, Classification: validInput.Classification,
+		}},
+		{name: "missing classification", input: EnrollStudentInput{
+			FirstName: validInput.FirstName, LastName: validInput.LastName, DateOfBirth: validInput.DateOfBirth,
+		}},
+	}
+
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			_, err := NewService(&fakeQuerier{}).EnrollStudentInUniv(context.Background(), test.input)
+			if !errors.Is(err, ErrInvalidStudentInput) {
+				t.Errorf("expected ErrInvalidStudentInput; got %v", err)
+			}
+		})
 	}
 }
 

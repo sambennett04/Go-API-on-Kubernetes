@@ -338,6 +338,39 @@ func TestHandler_EnrollStudentInUniv_ServiceError(t *testing.T) {
 	}
 }
 
+// verifies student input validation failures from the service return 400.
+func TestHandler_EnrollStudentInUniv_InvalidStudentInput(t *testing.T) {
+	serviceCalled := false
+	service := &fakeService{
+		enrollStudentInUnivFn: func(context.Context, EnrollStudentInput) (repo.Student, error) {
+			serviceCalled = true
+			return repo.Student{}, ErrInvalidStudentInput
+		},
+	}
+
+	handler := NewHandler(service)
+	request := httptest.NewRequest(
+		http.MethodPost,
+		"/students",
+		strings.NewReader(`{
+			"first_name": "",
+			"last_name": "Lovelace",
+			"date_of_birth": "2001-04-15",
+			"classification": "senior"
+		}`),
+	)
+	recorder := httptest.NewRecorder()
+
+	handler.EnrollStudentInUniv(recorder, request)
+
+	if !serviceCalled {
+		t.Fatal("expected EnrollStudentInUniv service method to be called")
+	}
+	if recorder.Code != http.StatusBadRequest {
+		t.Errorf("expected status %d; got %d", http.StatusBadRequest, recorder.Code)
+	}
+}
+
 // verifies that list query parameters are converted into service input.
 func TestHandler_ListStudents_QueryParameters(t *testing.T) {
 	wantInput := ListStudentsInput{Name: "Ada", Limit: 35, Offset: 10}

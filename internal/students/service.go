@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"strings"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -16,6 +17,8 @@ var (
 	ErrStudentNotFound = errors.New("student not found")
 	// ErrInvalidPagination indicates invalid list pagination values.
 	ErrInvalidPagination = errors.New("invalid pagination")
+	// ErrInvalidStudentInput indicates missing or invalid enrollment data.
+	ErrInvalidStudentInput = errors.New("first_name, last_name, classification, and date_of_birth are required")
 )
 
 // ListStudentsInput contains filters and pagination for listing students.
@@ -97,9 +100,18 @@ func (s *svc) DeleteStudent(ctx context.Context, studentID int32) error {
 
 // EnrollStudentInUniv enrolls a student through the repository.
 func (s *svc) EnrollStudentInUniv(ctx context.Context, input EnrollStudentInput) (repo.Student, error) {
+	firstName := strings.TrimSpace(input.FirstName)
+	lastName := strings.TrimSpace(input.LastName)
+	if firstName == "" || lastName == "" || input.DateOfBirth.IsZero() {
+		return repo.Student{}, ErrInvalidStudentInput
+	}
+	if _, err := parseClassification(string(input.Classification)); err != nil {
+		return repo.Student{}, ErrInvalidStudentInput
+	}
+
 	params := repo.EnrollStudentInUnivParams{
-		FirstName:      input.FirstName,
-		LastName:       input.LastName,
+		FirstName:      firstName,
+		LastName:       lastName,
 		DateOfBirth:    pgtype.Date{Time: input.DateOfBirth, Valid: true},
 		Classification: input.Classification,
 	}

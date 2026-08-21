@@ -110,6 +110,10 @@ func (h *handler) EnrollStudentInUniv(w http.ResponseWriter, r *http.Request) {
 	}
 
 	student, err := h.service.EnrollStudentInUniv(r.Context(), input)
+	if errors.Is(err, ErrInvalidStudentInput) {
+		http.Error(w, err.Error(), http.StatusBadRequest)
+		return
+	}
 	if err != nil {
 		log.Println(err)
 		http.Error(w, err.Error(), http.StatusInternalServerError)
