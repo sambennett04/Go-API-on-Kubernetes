@@ -117,8 +117,8 @@ func TestService_GetClass_NotFound(t *testing.T) {
 
 // verifies class input is trimmed and converted into repository parameters.
 func TestService_CreateClass(t *testing.T) {
-	wantParams := repo.CreateClassParams{Name: "Biology", Description: "Life science"}
-	want := repo.Class{ID: 1, Name: wantParams.Name, Description: wantParams.Description}
+	wantParams := repo.CreateClassParams{Name: "Biology", Description: "Life science", TotalSeats: 30}
+	want := repo.Class{ID: 1, Name: wantParams.Name, Description: wantParams.Description, TotalSeats: 30, SeatsTaken: 0}
 	repositoryCalled := false
 	repository := &fakeQuerier{createClassFn: func(_ context.Context, params repo.CreateClassParams) (repo.Class, error) {
 		repositoryCalled = true
@@ -129,7 +129,7 @@ func TestService_CreateClass(t *testing.T) {
 	}}
 
 	got, err := NewService(repository).CreateClass(context.Background(), CreateClassInput{
-		Name: " Biology ", Description: " Life science ",
+		Name: " Biology ", Description: " Life science ", TotalSeats: 30,
 	})
 	if err != nil {
 		t.Fatalf("CreateClass returned an unexpected error: %v", err)
@@ -145,8 +145,10 @@ func TestService_CreateClass(t *testing.T) {
 // verifies blank required fields are rejected before repository coordination.
 func TestService_CreateClass_InvalidInput(t *testing.T) {
 	inputs := []CreateClassInput{
-		{Name: "", Description: "Life science"},
-		{Name: "Biology", Description: "   "},
+		{Name: "", Description: "Life science", TotalSeats: 30},
+		{Name: "Biology", Description: "   ", TotalSeats: 30},
+		{Name: "Biology", Description: "Life science"},
+		{Name: "Biology", Description: "Life science", TotalSeats: -1},
 	}
 	for _, input := range inputs {
 		_, err := NewService(&fakeQuerier{}).CreateClass(context.Background(), input)
@@ -200,7 +202,7 @@ func TestService_RepositoryErrors(t *testing.T) {
 	if _, err := service.GetClass(context.Background(), 1); !errors.Is(err, wantErr) {
 		t.Errorf("expected get repository error; got %v", err)
 	}
-	if _, err := service.CreateClass(context.Background(), CreateClassInput{Name: "Biology", Description: "Life science"}); !errors.Is(err, wantErr) {
+	if _, err := service.CreateClass(context.Background(), CreateClassInput{Name: "Biology", Description: "Life science", TotalSeats: 30}); !errors.Is(err, wantErr) {
 		t.Errorf("expected create repository error; got %v", err)
 	}
 	if err := service.DeleteClass(context.Background(), 1); !errors.Is(err, wantErr) {

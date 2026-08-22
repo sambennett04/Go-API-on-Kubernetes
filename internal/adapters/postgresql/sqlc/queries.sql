@@ -52,13 +52,33 @@ WHERE id = sqlc.arg(class_id);
 -- name: CreateClass :one
 INSERT INTO classes (
     name,
-    description
+    description,
+    total_seats,
+    seats_taken
 ) VALUES (
     sqlc.arg(name),
-    sqlc.arg(description)
+    sqlc.arg(description),
+    sqlc.arg(total_seats),
+    0
 )
 RETURNING *;
 
 -- name: DeleteClass :execrows
 DELETE FROM classes
 WHERE id = sqlc.arg(class_id);
+
+-- name: ReserveClassSeat :execrows
+UPDATE classes
+SET seats_taken = seats_taken + 1
+WHERE id = sqlc.arg(class_id)
+  AND seats_taken < total_seats;
+
+-- name: EnrollInClass :one
+INSERT INTO enrollments (
+    student_id,
+    class_id
+) VALUES (
+    sqlc.arg(student_id),
+    sqlc.arg(class_id)
+)
+RETURNING *;

@@ -204,8 +204,8 @@ func TestHandler_GetClass_Errors(t *testing.T) {
 
 // verifies valid JSON delegates class input and returns the created class.
 func TestHandler_CreateClass(t *testing.T) {
-	wantInput := CreateClassInput{Name: "Biology", Description: "Life science"}
-	wantClass := repo.Class{ID: 1, Name: wantInput.Name, Description: wantInput.Description}
+	wantInput := CreateClassInput{Name: "Biology", Description: "Life science", TotalSeats: 30}
+	wantClass := repo.Class{ID: 1, Name: wantInput.Name, Description: wantInput.Description, TotalSeats: 30, SeatsTaken: 0}
 	serviceCalled := false
 	service := &fakeService{
 		createClassFn: func(_ context.Context, input CreateClassInput) (repo.Class, error) {
@@ -218,7 +218,8 @@ func TestHandler_CreateClass(t *testing.T) {
 	}
 	request := httptest.NewRequest(http.MethodPost, "/classes", strings.NewReader(`{
 		"name": "Biology",
-		"description": "Life science"
+		"description": "Life science",
+		"total_seats": 30
 	}`))
 	recorder := httptest.NewRecorder()
 
@@ -236,6 +237,25 @@ func TestHandler_CreateClass(t *testing.T) {
 	}
 	if got != wantClass {
 		t.Errorf("expected class %+v; got %+v", wantClass, got)
+	}
+}
+
+// verifies missing or non-positive capacity returns 400 without repository coordination.
+func TestHandler_CreateClass_InvalidTotalSeats(t *testing.T) {
+	bodies := []string{
+		`{"name":"Biology","description":"Life science"}`,
+		`{"name":"Biology","description":"Life science","total_seats":0}`,
+		`{"name":"Biology","description":"Life science","total_seats":-1}`,
+	}
+
+	for _, body := range bodies {
+		recorder := httptest.NewRecorder()
+		request := httptest.NewRequest(http.MethodPost, "/classes", strings.NewReader(body))
+		NewHandler(NewService(&fakeQuerier{})).CreateClass(recorder, request)
+
+		if recorder.Code != http.StatusBadRequest {
+			t.Errorf("expected status %d for body %s; got %d", http.StatusBadRequest, body, recorder.Code)
+		}
 	}
 }
 
@@ -271,7 +291,7 @@ func TestHandler_CreateClass_ServiceErrors(t *testing.T) {
 				return repo.Class{}, test.err
 			}}
 			recorder := httptest.NewRecorder()
-			request := httptest.NewRequest(http.MethodPost, "/classes", strings.NewReader(`{"name":"Biology","description":"Life science"}`))
+			request := httptest.NewRequest(http.MethodPost, "/classes", strings.NewReader(`{"name":"Biology","description":"Life science","total_seats":30}`))
 			NewHandler(service).CreateClass(recorder, request)
 			if recorder.Code != test.wantStatus {
 				t.Errorf("expected status %d; got %d", test.wantStatus, recorder.Code)

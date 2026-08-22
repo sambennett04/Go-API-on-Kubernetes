@@ -13,7 +13,7 @@ var (
 	// ErrClassNotFound indicates that a requested class does not exist.
 	ErrClassNotFound = errors.New("class not found")
 	// ErrInvalidClassInput indicates invalid class creation data.
-	ErrInvalidClassInput = errors.New("name and description are required")
+	ErrInvalidClassInput = errors.New("name, description, and a positive total_seats are required")
 	// ErrInvalidPagination indicates invalid list pagination values.
 	ErrInvalidPagination = errors.New("invalid pagination")
 )
@@ -29,6 +29,7 @@ type ListClassesInput struct {
 type CreateClassInput struct {
 	Name        string
 	Description string
+	TotalSeats  int32
 }
 
 // Service defines class-related business operations for handlers.
@@ -39,7 +40,7 @@ type Service interface {
 	DeleteClass(ctx context.Context, classID int32) error
 }
 
-type repository interface {
+type Repository interface {
 	ListClasses(ctx context.Context, arg repo.ListClassesParams) ([]repo.Class, error)
 	GetClass(ctx context.Context, classID int32) (repo.Class, error)
 	CreateClass(ctx context.Context, arg repo.CreateClassParams) (repo.Class, error)
@@ -47,11 +48,11 @@ type repository interface {
 }
 
 type svc struct {
-	repo repository
+	repo Repository
 }
 
 // NewService creates a class service with its repository dependency.
-func NewService(repo repository) Service {
+func NewService(repo Repository) Service {
 	return &svc{repo: repo}
 }
 
@@ -82,13 +83,14 @@ func (s *svc) GetClass(ctx context.Context, classID int32) (repo.Class, error) {
 func (s *svc) CreateClass(ctx context.Context, input CreateClassInput) (repo.Class, error) {
 	name := strings.TrimSpace(input.Name)
 	description := strings.TrimSpace(input.Description)
-	if name == "" || description == "" {
+	if name == "" || description == "" || input.TotalSeats <= 0 {
 		return repo.Class{}, ErrInvalidClassInput
 	}
 
 	return s.repo.CreateClass(ctx, repo.CreateClassParams{
 		Name:        name,
 		Description: description,
+		TotalSeats:  input.TotalSeats,
 	})
 }
 

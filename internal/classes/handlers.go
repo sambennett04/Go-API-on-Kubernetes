@@ -18,6 +18,7 @@ type handler struct {
 type createClassRequest struct {
 	Name        string `json:"name"`
 	Description string `json:"description"`
+	TotalSeats  int32  `json:"total_seats"`
 }
 
 // NewHandler creates a class HTTP handler with its service dependency.
@@ -76,6 +77,7 @@ func (h *handler) CreateClass(w http.ResponseWriter, r *http.Request) {
 	class, err := h.service.CreateClass(r.Context(), CreateClassInput{
 		Name:        request.Name,
 		Description: request.Description,
+		TotalSeats:  request.TotalSeats,
 	})
 	if errors.Is(err, ErrInvalidClassInput) {
 		http.Error(w, err.Error(), http.StatusBadRequest)

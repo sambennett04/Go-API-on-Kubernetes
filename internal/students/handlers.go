@@ -12,6 +12,17 @@ import (
 	"github.com/sambennett04/students/internal/json"
 )
 
+type handler struct {
+	service Service
+}
+
+type enrollStudentRequest struct {
+	FirstName      string `json:"first_name"`
+	LastName       string `json:"last_name"`
+	DateOfBirth    string `json:"date_of_birth"`
+	Classification string `json:"classification"`
+}
+
 // NewHandler creates a student HTTP handler with its service dependency.
 func NewHandler(service Service) *handler {
 	return &handler{
@@ -121,17 +132,6 @@ func (h *handler) EnrollStudentInUniv(w http.ResponseWriter, r *http.Request) {
 	}
 
 	json.Write(w, http.StatusCreated, student)
-}
-
-type handler struct {
-	service Service
-}
-
-type enrollStudentRequest struct {
-	FirstName      string `json:"first_name"`
-	LastName       string `json:"last_name"`
-	DateOfBirth    string `json:"date_of_birth"`
-	Classification string `json:"classification"`
 }
 
 // parseListStudentsInput parses student filters and pagination from a request.

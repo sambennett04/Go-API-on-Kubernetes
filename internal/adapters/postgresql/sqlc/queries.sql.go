@@ -14,10 +14,14 @@ import (
 const createClass = `-- name: CreateClass :one
 INSERT INTO classes (
     name,
-    description
+    description,
+    total_seats,
+    seats_taken
 ) VALUES (
     $1,
-    $2
+    $2,
+    $3,
+    0
 )
 RETURNING id, name, description, total_seats, seats_taken
 `
@@ -25,10 +29,11 @@ RETURNING id, name, description, total_seats, seats_taken
 type CreateClassParams struct {
 	Name        string `json:"name"`
 	Description string `json:"description"`
+	TotalSeats  int32  `json:"total_seats"`
 }
 
 func (q *Queries) CreateClass(ctx context.Context, arg CreateClassParams) (Class, error) {
-	row := q.db.QueryRow(ctx, createClass, arg.Name, arg.Description)
+	row := q.db.QueryRow(ctx, createClass, arg.Name, arg.Description, arg.TotalSeats)
 	var i Class
 	err := row.Scan(
 		&i.ID,
@@ -64,6 +69,29 @@ func (q *Queries) DeleteStudent(ctx context.Context, studentID int32) (int64, er
 		return 0, err
 	}
 	return result.RowsAffected(), nil
+}
+
+const enrollInClass = `-- name: EnrollInClass :one
+INSERT INTO enrollments (
+    student_id,
+    class_id
+) VALUES (
+    $1,
+    $2
+)
+RETURNING student_id, class_id, enrolled_at
+`
+
+type EnrollInClassParams struct {
+	StudentID int32 `json:"student_id"`
+	ClassID   int32 `json:"class_id"`
+}
+
+func (q *Queries) EnrollInClass(ctx context.Context, arg EnrollInClassParams) (Enrollment, error) {
+	row := q.db.QueryRow(ctx, enrollInClass, arg.StudentID, arg.ClassID)
+	var i Enrollment
+	err := row.Scan(&i.StudentID, &i.ClassID, &i.EnrolledAt)
+	return i, err
 }
 
 const enrollStudentInUniv = `-- name: EnrollStudentInUniv :one
@@ -231,4 +259,19 @@ func (q *Queries) ListStudents(ctx context.Context, arg ListStudentsParams) ([]S
 		return nil, err
 	}
 	return items, nil
+}
+
+const reserveClassSeat = `-- name: ReserveClassSeat :execrows
+UPDATE classes
+SET seats_taken = seats_taken + 1
+WHERE id = $1
+  AND seats_taken < total_seats
+`
+
+func (q *Queries) ReserveClassSeat(ctx context.Context, classID int32) (int64, error) {
+	result, err := q.db.Exec(ctx, reserveClassSeat, classID)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
 }

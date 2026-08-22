@@ -9,6 +9,7 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 	repo "github.com/sambennett04/students/internal/adapters/postgresql/sqlc"
 	"github.com/sambennett04/students/internal/classes"
+	"github.com/sambennett04/students/internal/enrollments"
 	"github.com/sambennett04/students/internal/students"
 
 	"github.com/go-chi/chi/v5/middleware"
@@ -41,20 +42,25 @@ func (app *application) mount() http.Handler {
 	queries := repo.New(app.db)
 
 	//students
-	studentService := students.NewService(queries)
-	studentHandler := students.NewHandler(studentService)
-	r.Get("/students", studentHandler.ListStudents)
-	r.Post("/students", studentHandler.EnrollStudentInUniv)
-	r.Get("/students/{student_id}", studentHandler.GetStudent)
-	r.Delete("/students/{student_id}", studentHandler.DeleteStudent)
+	studentsService := students.NewService(queries)
+	studentsHandler := students.NewHandler(studentsService)
+	r.Get("/students", studentsHandler.ListStudents)
+	r.Post("/students", studentsHandler.EnrollStudentInUniv)
+	r.Get("/students/{student_id}", studentsHandler.GetStudent)
+	r.Delete("/students/{student_id}", studentsHandler.DeleteStudent)
 
 	//classes
-	classService := classes.NewService(queries)
-	classHandler := classes.NewHandler(classService)
-	r.Get("/classes", classHandler.ListClasses)
-	r.Get("/classes/{class_id}", classHandler.GetClass)
-	r.Post("/classes", classHandler.CreateClass)
-	r.Delete("/classes/{class_id}", classHandler.DeleteClass)
+	classesService := classes.NewService(queries)
+	classesHandler := classes.NewHandler(classesService)
+	r.Get("/classes", classesHandler.ListClasses)
+	r.Get("/classes/{class_id}", classesHandler.GetClass)
+	r.Post("/classes", classesHandler.CreateClass)
+	r.Delete("/classes/{class_id}", classesHandler.DeleteClass)
+
+	//enrollments
+	enrollmentsService := enrollments.NewService(queries, app.db)
+	enrollmentsHandler := enrollments.NewHandler(enrollmentsService)
+	r.Post("/students/{student_id}/classes/", enrollmentsHandler.AddClasses)
 
 	//return Chi router for use as server's http handler
 	return r
