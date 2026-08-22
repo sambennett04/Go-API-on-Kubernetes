@@ -1,9 +1,13 @@
 package enrollments
 
 import (
+	"errors"
 	"log"
+	"math"
 	"net/http"
 
+	"github.com/go-chi/chi/v5"
+	"github.com/sambennett04/students/internal/httpx"
 	"github.com/sambennett04/students/internal/json"
 )
 
@@ -12,18 +16,24 @@ type handler struct {
 }
 
 type addClassesRequest struct {
-	StudentID int   `json:"student_id"`
-	ClassIDs  []int `json:"class_ids"`
+	ClassIDs []int64 `json:"class_ids"`
 }
 
-// NewHandler creates a student HTTP handler with its service dependency.
+// NewHandler creates an enrollment HTTP handler with its service dependency.
 func NewHandler(service Service) *handler {
 	return &handler{
 		service: service,
 	}
 }
 
+// AddClasses handles POST /students/{student_id}/classes/.
 func (h *handler) AddClasses(w http.ResponseWriter, r *http.Request) {
+	studentID, err := httpx.ParseID(chi.URLParam(r, "student_id"))
+	if err != nil {
+		http.Error(w, "invalid student id", http.StatusBadRequest)
+		return
+	}
+
 	var request addClassesRequest
 
 	//validate json request
@@ -33,13 +43,34 @@ func (h *handler) AddClasses(w http.ResponseWriter, r *http.Request) {
 	}
 
 	//validate class ids are positive and non-empty
+	if len(request.ClassIDs) == 0 {
+		http.Error(w, "class_ids must be non-empty", http.StatusBadRequest)
+		return
+	}
+
+	classIDs := make([]int32, len(request.ClassIDs))
+	for i, classID := range request.ClassIDs {
+		if classID <= 0 || classID > math.MaxInt32 {
+			http.Error(w, "class_ids must contain positive 32-bit integers", http.StatusBadRequest)
+			return
+		}
+		classIDs[i] = int32(classID)
+	}
 
 	//run service
 	enrollmentLog, err := h.service.AddClasses(r.Context(), AddClassesInput{
-		StudentID: request.StudentID,
-		ClassIDs:  request.ClassIDs,
+		StudentID: studentID,
+		ClassIDs:  classIDs,
 	})
 
+	if errors.Is(err, ErrDuplicateClassIDs) {
+		http.Error(w, err.Error(), http.StatusBadRequest)
+		return
+	}
+	if errors.Is(err, ErrStudentNotFound) {
+		http.Error(w, err.Error(), http.StatusNotFound)
+		return
+	}
 	if err != nil {
 		log.Println(err)
 		http.Error(w, err.Error(), http.StatusInternalServerError)
