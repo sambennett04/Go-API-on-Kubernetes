@@ -89,3 +89,14 @@ INSERT INTO enrollments (
     sqlc.arg(class_id)
 )
 RETURNING *;
+
+-- name: DropClassEnrollment :execrows
+DELETE FROM enrollments
+WHERE student_id = sqlc.arg(student_id)
+  AND class_id = sqlc.arg(class_id);
+
+-- name: ReleaseClassSeat :execrows
+UPDATE classes
+SET seats_taken = seats_taken - 1
+WHERE id = sqlc.arg(class_id)
+  AND seats_taken > 0;

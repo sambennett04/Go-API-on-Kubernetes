@@ -3,6 +3,7 @@ package enrollments
 import (
 	"context"
 	"errors"
+	"strings"
 	"testing"
 	"time"
 
@@ -16,6 +17,8 @@ const (
 	getStudentSQL       = `SELECT id, first_name, last_name, classification, date_of_birth`
 	enrollInClassSQL    = `INSERT INTO enrollments`
 	reserveClassSeatSQL = `UPDATE classes`
+	dropEnrollmentSQL   = `DELETE FROM enrollments`
+	releaseClassSeatSQL = `SET seats_taken = seats_taken - 1`
 )
 
 // newMockService creates a real SQLC query set backed by a mock pgx pool.
@@ -71,7 +74,7 @@ func TestService_AddClasses(t *testing.T) {
 	if err != nil {
 		t.Fatalf("AddClasses returned an unexpected error: %v", err)
 	}
-	if len(got) != 1 || !got[0].Succeeded || got[0].Enrollment == nil {
+	if len(got) != 1 || got[0].Action != enrollmentActionAdd || !got[0].Succeeded || got[0].Enrollment == nil {
 		t.Fatalf("expected one successful enrollment; got %+v", got)
 	}
 	wantEnrollment := repo.Enrollment{StudentID: 7, ClassID: 11}
@@ -173,6 +176,11 @@ func TestService_AddClasses_MixedResults(t *testing.T) {
 	if !got[3].Succeeded || got[3].Enrollment == nil {
 		t.Errorf("expected final enrollment to succeed; got %+v", got[3])
 	}
+	for _, result := range got {
+		if result.Action != enrollmentActionAdd {
+			t.Errorf("expected add action; got %+v", result)
+		}
+	}
 	assertExpectations(t, mock)
 }
 
@@ -261,4 +269,197 @@ func TestService_AddClasses_UnexpectedTransactionalFailures(t *testing.T) {
 			assertExpectations(t, mock)
 		})
 	}
+}
+
+// expectSuccessfulDrop configures all SQLC calls for one committed class drop.
+func expectSuccessfulDrop(mock pgxmock.PgxPoolIface, studentID, classID int32) {
+	mock.ExpectBegin()
+	mock.ExpectExec(dropEnrollmentSQL).
+		WithArgs(studentID, classID).
+		WillReturnResult(pgxmock.NewResult("DELETE", 1))
+	mock.ExpectExec(releaseClassSeatSQL).
+		WithArgs(classID).
+		WillReturnResult(pgxmock.NewResult("UPDATE", 1))
+	mock.ExpectCommit()
+	mock.ExpectRollback()
+}
+
+// verifies dropping a class deletes the enrollment, releases the seat, and commits.
+func TestService_DropClasses(t *testing.T) {
+	mock, service := newMockService(t)
+	expectStudentLookup(mock, 7)
+	expectSuccessfulDrop(mock, 7, 11)
+
+	got, err := service.DropClasses(context.Background(), DropClassesInput{StudentID: 7, ClassIDs: []int32{11}})
+	if err != nil {
+		t.Fatalf("DropClasses returned an unexpected error: %v", err)
+	}
+	want := EnrollmentLogItem{Action: enrollmentActionDrop, ClassID: 11, Succeeded: true}
+	if len(got) != 1 || got[0] != want {
+		t.Fatalf("expected successful drop result %+v; got %+v", want, got)
+	}
+	assertExpectations(t, mock)
+}
+
+// verifies duplicate class IDs are rejected before repository coordination.
+func TestService_DropClasses_DuplicateClassIDs(t *testing.T) {
+	mock, service := newMockService(t)
+	got, err := service.DropClasses(context.Background(), DropClassesInput{StudentID: 7, ClassIDs: []int32{11, 12, 11}})
+	if !errors.Is(err, ErrDuplicateClassIDs) {
+		t.Fatalf("expected ErrDuplicateClassIDs; got %v", err)
+	}
+	if got != nil {
+		t.Errorf("expected no results; got %+v", got)
+	}
+	assertExpectations(t, mock)
+}
+
+// verifies a missing student stops the batch before any transaction begins.
+func TestService_DropClasses_StudentNotFound(t *testing.T) {
+	mock, service := newMockService(t)
+	mock.ExpectQuery(getStudentSQL).WithArgs(int32(7)).WillReturnError(pgx.ErrNoRows)
+
+	got, err := service.DropClasses(context.Background(), DropClassesInput{StudentID: 7, ClassIDs: []int32{11}})
+	if !errors.Is(err, ErrStudentNotFound) {
+		t.Fatalf("expected ErrStudentNotFound; got %v", err)
+	}
+	if got != nil {
+		t.Errorf("expected no results; got %+v", got)
+	}
+	assertExpectations(t, mock)
+}
+
+// verifies unexpected student lookup failures abort before any transaction begins.
+func TestService_DropClasses_StudentLookupError(t *testing.T) {
+	mock, service := newMockService(t)
+	wantErr := errors.New("student lookup failed")
+	mock.ExpectQuery(getStudentSQL).WithArgs(int32(7)).WillReturnError(wantErr)
+
+	got, err := service.DropClasses(context.Background(), DropClassesInput{StudentID: 7, ClassIDs: []int32{11}})
+	if !errors.Is(err, wantErr) {
+		t.Fatalf("expected wrapped student lookup error; got %v", err)
+	}
+	if got != nil {
+		t.Errorf("expected no results; got %+v", got)
+	}
+	assertExpectations(t, mock)
+}
+
+// verifies a missing enrollment is reported per class and later drops continue.
+func TestService_DropClasses_MissingEnrollment(t *testing.T) {
+	mock, service := newMockService(t)
+	expectStudentLookup(mock, 7)
+	mock.ExpectBegin()
+	mock.ExpectExec(dropEnrollmentSQL).
+		WithArgs(int32(7), int32(11)).
+		WillReturnResult(pgxmock.NewResult("DELETE", 0))
+	mock.ExpectRollback()
+	expectSuccessfulDrop(mock, 7, 12)
+
+	got, err := service.DropClasses(context.Background(), DropClassesInput{StudentID: 7, ClassIDs: []int32{11, 12}})
+	if err != nil {
+		t.Fatalf("DropClasses returned an unexpected error: %v", err)
+	}
+	want := []EnrollmentLogItem{
+		{Action: enrollmentActionDrop, ClassID: 11, Error: ErrNotEnrolled.Error()},
+		{Action: enrollmentActionDrop, ClassID: 12, Succeeded: true},
+	}
+	if len(got) != len(want) || got[0] != want[0] || got[1] != want[1] {
+		t.Errorf("expected results %+v; got %+v", want, got)
+	}
+	assertExpectations(t, mock)
+}
+
+// verifies every unexpected transaction failure aborts the batch with a wrapped error.
+func TestService_DropClasses_TransactionalFailures(t *testing.T) {
+	tests := []struct {
+		name            string
+		setup           func(pgxmock.PgxPoolIface, error)
+		wantErrorDetail string
+	}{
+		{
+			name: "begin error",
+			setup: func(mock pgxmock.PgxPoolIface, wantErr error) {
+				mock.ExpectBegin().WillReturnError(wantErr)
+			},
+		},
+		{
+			name: "delete error",
+			setup: func(mock pgxmock.PgxPoolIface, wantErr error) {
+				mock.ExpectBegin()
+				mock.ExpectExec(dropEnrollmentSQL).WithArgs(int32(7), int32(11)).WillReturnError(wantErr)
+				mock.ExpectRollback()
+			},
+		},
+		{
+			name: "seat release error",
+			setup: func(mock pgxmock.PgxPoolIface, wantErr error) {
+				mock.ExpectBegin()
+				mock.ExpectExec(dropEnrollmentSQL).WithArgs(int32(7), int32(11)).WillReturnResult(pgxmock.NewResult("DELETE", 1))
+				mock.ExpectExec(releaseClassSeatSQL).WithArgs(int32(11)).WillReturnError(wantErr)
+				mock.ExpectRollback()
+			},
+		},
+		{
+			name: "seat not released",
+			setup: func(mock pgxmock.PgxPoolIface, _ error) {
+				mock.ExpectBegin()
+				mock.ExpectExec(dropEnrollmentSQL).WithArgs(int32(7), int32(11)).WillReturnResult(pgxmock.NewResult("DELETE", 1))
+				mock.ExpectExec(releaseClassSeatSQL).WithArgs(int32(11)).WillReturnResult(pgxmock.NewResult("UPDATE", 0))
+				mock.ExpectRollback()
+			},
+			wantErrorDetail: "class seat was not released",
+		},
+		{
+			name: "commit error",
+			setup: func(mock pgxmock.PgxPoolIface, wantErr error) {
+				mock.ExpectBegin()
+				mock.ExpectExec(dropEnrollmentSQL).WithArgs(int32(7), int32(11)).WillReturnResult(pgxmock.NewResult("DELETE", 1))
+				mock.ExpectExec(releaseClassSeatSQL).WithArgs(int32(11)).WillReturnResult(pgxmock.NewResult("UPDATE", 1))
+				mock.ExpectCommit().WillReturnError(wantErr)
+				mock.ExpectRollback()
+			},
+		},
+	}
+
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			mock, service := newMockService(t)
+			expectStudentLookup(mock, 7)
+			wantErr := errors.New(test.name)
+			test.setup(mock, wantErr)
+
+			got, err := service.DropClasses(context.Background(), DropClassesInput{StudentID: 7, ClassIDs: []int32{11}})
+			if err == nil {
+				t.Fatal("expected a top-level transaction error")
+			}
+			if test.wantErrorDetail == "" && !errors.Is(err, wantErr) {
+				t.Errorf("expected wrapped error %v; got %v", wantErr, err)
+			}
+			if test.wantErrorDetail != "" && !strings.Contains(err.Error(), test.wantErrorDetail) {
+				t.Errorf("expected error containing %q; got %v", test.wantErrorDetail, err)
+			}
+			if got != nil {
+				t.Errorf("expected no response log; got %+v", got)
+			}
+			assertExpectations(t, mock)
+		})
+	}
+}
+
+// verifies unexpected failures stop the batch before later class transactions.
+func TestService_DropClasses_StopsAfterUnexpectedFailure(t *testing.T) {
+	mock, service := newMockService(t)
+	expectStudentLookup(mock, 7)
+	wantErr := errors.New("database unavailable")
+	mock.ExpectBegin().WillReturnError(wantErr)
+
+	got, err := service.DropClasses(context.Background(), DropClassesInput{StudentID: 7, ClassIDs: []int32{11, 12}})
+	if !errors.Is(err, wantErr) {
+		t.Fatalf("expected wrapped database error; got %v", err)
+	}
+	if got != nil {
+		t.Errorf("expected no response log; got %+v", got)
+	}
+	assertExpectations(t, mock)
 }

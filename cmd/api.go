@@ -62,6 +62,7 @@ func (app *application) mount() http.Handler {
 	enrollmentsService := enrollments.NewService(queries, app.db)
 	enrollmentsHandler := enrollments.NewHandler(enrollmentsService)
 	r.Post("/students/{student_id}/classes/", enrollmentsHandler.AddClasses)
+	r.Post("/students/{student_id}/classes/drop", enrollmentsHandler.DropClasses)
 
 	//return Chi router for use as server's http handler
 	return r

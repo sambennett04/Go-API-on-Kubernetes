@@ -71,6 +71,25 @@ func (q *Queries) DeleteStudent(ctx context.Context, studentID int32) (int64, er
 	return result.RowsAffected(), nil
 }
 
+const dropClassEnrollment = `-- name: DropClassEnrollment :execrows
+DELETE FROM enrollments
+WHERE student_id = $1
+  AND class_id = $2
+`
+
+type DropClassEnrollmentParams struct {
+	StudentID int32 `json:"student_id"`
+	ClassID   int32 `json:"class_id"`
+}
+
+func (q *Queries) DropClassEnrollment(ctx context.Context, arg DropClassEnrollmentParams) (int64, error) {
+	result, err := q.db.Exec(ctx, dropClassEnrollment, arg.StudentID, arg.ClassID)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
 const enrollInClass = `-- name: EnrollInClass :one
 INSERT INTO enrollments (
     student_id,
@@ -293,6 +312,21 @@ func (q *Queries) ListStudents(ctx context.Context, arg ListStudentsParams) ([]S
 		return nil, err
 	}
 	return items, nil
+}
+
+const releaseClassSeat = `-- name: ReleaseClassSeat :execrows
+UPDATE classes
+SET seats_taken = seats_taken - 1
+WHERE id = $1
+  AND seats_taken > 0
+`
+
+func (q *Queries) ReleaseClassSeat(ctx context.Context, classID int32) (int64, error) {
+	result, err := q.db.Exec(ctx, releaseClassSeat, classID)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
 }
 
 const reserveClassSeat = `-- name: ReserveClassSeat :execrows

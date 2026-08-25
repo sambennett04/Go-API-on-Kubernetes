@@ -12,6 +12,7 @@ type Querier interface {
 	CreateClass(ctx context.Context, arg CreateClassParams) (Class, error)
 	DeleteClass(ctx context.Context, classID int32) (int64, error)
 	DeleteStudent(ctx context.Context, studentID int32) (int64, error)
+	DropClassEnrollment(ctx context.Context, arg DropClassEnrollmentParams) (int64, error)
 	EnrollInClass(ctx context.Context, arg EnrollInClassParams) (Enrollment, error)
 	EnrollStudentInUniv(ctx context.Context, arg EnrollStudentInUnivParams) (Student, error)
 	GetClass(ctx context.Context, classID int32) (Class, error)
@@ -19,6 +20,7 @@ type Querier interface {
 	ListClasses(ctx context.Context, arg ListClassesParams) ([]Class, error)
 	ListStudentClasses(ctx context.Context, studentID int32) ([]Class, error)
 	ListStudents(ctx context.Context, arg ListStudentsParams) ([]Student, error)
+	ReleaseClassSeat(ctx context.Context, classID int32) (int64, error)
 	ReserveClassSeat(ctx context.Context, classID int32) (int64, error)
 }
 

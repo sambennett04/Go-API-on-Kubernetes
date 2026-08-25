@@ -17,8 +17,10 @@ var (
 	ErrAlreadyEnrolled = errors.New("student is already enrolled in class")
 	// ErrDuplicateClassIDs indicates that an enrollment request repeats a class ID.
 	ErrDuplicateClassIDs = errors.New("duplicate class_ids are not allowed")
-	// ErrStudentNotFound indicates that the student being enrolled does not exist.
+	// ErrStudentNotFound indicates that the student changing enrollments does not exist.
 	ErrStudentNotFound = errors.New("student not found")
+	// ErrNotEnrolled indicates that a student is not enrolled in a requested class.
+	ErrNotEnrolled = errors.New("student is not enrolled in class")
 )
 
 // AddClassesInput contains the student and classes required for enrollment.
@@ -27,18 +29,16 @@ type AddClassesInput struct {
 	StudentID int32
 }
 
-// EnrollmentLogItem describes the outcome of one requested class enrollment.
-type EnrollmentLogItem struct {
-	Action     string           `json:"action"`
-	ClassID    int32            `json:"class_id"`
-	Succeeded  bool             `json:"succeeded"`
-	Enrollment *repo.Enrollment `json:"enrollment,omitempty"`
-	Error      string           `json:"error,omitempty"`
+// DropClassesInput contains the student and classes required for dropping enrollment.
+type DropClassesInput struct {
+	ClassIDs  []int32
+	StudentID int32
 }
 
 // Service defines enrollment-related business operations for handlers.
 type Service interface {
 	AddClasses(ctx context.Context, input AddClassesInput) ([]EnrollmentLogItem, error)
+	DropClasses(ctx context.Context, input DropClassesInput) ([]EnrollmentLogItem, error)
 }
 
 // database is the pgx behavior required by the enrollment service and SQLC.
@@ -120,6 +120,37 @@ func (s *svc) addOneClass(ctx context.Context, studentID int32, classID int32) (
 	return enrollment, nil
 }
 
+// dropOneClass removes an enrollment and releases its seat in one transaction.
+func (s *svc) dropOneClass(ctx context.Context, studentID int32, classID int32) error {
+	tx, err := s.db.Begin(ctx)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback(ctx)
+
+	qtx := s.queries.WithTx(tx)
+	rowsAffected, err := qtx.DropClassEnrollment(ctx, repo.DropClassEnrollmentParams{
+		StudentID: studentID,
+		ClassID:   classID,
+	})
+	if err != nil {
+		return err
+	}
+	if rowsAffected == 0 {
+		return ErrNotEnrolled
+	}
+
+	rowsAffected, err = qtx.ReleaseClassSeat(ctx, classID)
+	if err != nil {
+		return err
+	}
+	if rowsAffected == 0 {
+		return errors.New("class seat was not released")
+	}
+
+	return tx.Commit(ctx)
+}
+
 // AddClasses validates the class list and enrolls the student one class at a time.
 func (s *svc) AddClasses(ctx context.Context, input AddClassesInput) ([]EnrollmentLogItem, error) {
 	seen := make(map[int32]struct{}, len(input.ClassIDs))
@@ -150,6 +181,7 @@ func (s *svc) AddClasses(ctx context.Context, input AddClassesInput) ([]Enrollme
 				return nil, fmt.Errorf("add class %d: %w", classID, err)
 			}
 			results = append(results, EnrollmentLogItem{
+				Action:    enrollmentActionAdd,
 				ClassID:   classID,
 				Succeeded: false,
 				Error:     err.Error(),
@@ -158,10 +190,55 @@ func (s *svc) AddClasses(ctx context.Context, input AddClassesInput) ([]Enrollme
 		}
 
 		results = append(results, EnrollmentLogItem{
+			Action:     enrollmentActionAdd,
 			ClassID:    classID,
 			Succeeded:  true,
 			Enrollment: &enrollment,
 		})
+	}
+
+	return results, nil
+}
+
+// DropClasses validates the class list and drops each enrollment independently.
+func (s *svc) DropClasses(ctx context.Context, input DropClassesInput) ([]EnrollmentLogItem, error) {
+	seen := make(map[int32]struct{}, len(input.ClassIDs))
+	for _, classID := range input.ClassIDs {
+		if _, exists := seen[classID]; exists {
+			return nil, ErrDuplicateClassIDs
+		}
+		seen[classID] = struct{}{}
+	}
+
+	if _, err := s.queries.GetStudent(ctx, input.StudentID); errors.Is(err, pgx.ErrNoRows) {
+		return nil, ErrStudentNotFound
+	} else if err != nil {
+		return nil, fmt.Errorf("get student %d: %w", input.StudentID, err)
+	}
+
+	results := make([]EnrollmentLogItem, 0, len(input.ClassIDs))
+	for _, classID := range input.ClassIDs {
+		err := s.dropOneClass(ctx, input.StudentID, classID)
+		if err == nil {
+			results = append(results, EnrollmentLogItem{
+				Action:    enrollmentActionDrop,
+				ClassID:   classID,
+				Succeeded: true,
+			})
+			continue
+		}
+
+		if errors.Is(err, ErrNotEnrolled) {
+			results = append(results, EnrollmentLogItem{
+				Action:    enrollmentActionDrop,
+				ClassID:   classID,
+				Succeeded: false,
+				Error:     err.Error(),
+			})
+			continue
+		}
+
+		return nil, fmt.Errorf("drop class %d: %w", classID, err)
 	}
 
 	return results, nil
