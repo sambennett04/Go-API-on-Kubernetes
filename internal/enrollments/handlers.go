@@ -58,7 +58,7 @@ func (h *handler) AddClasses(w http.ResponseWriter, r *http.Request) {
 	}
 
 	//run service
-	enrollmentLog, err := h.service.AddClasses(r.Context(), AddClassesInput{
+	results, err := h.service.AddClasses(r.Context(), AddClassesInput{
 		StudentID: studentID,
 		ClassIDs:  classIDs,
 	})
@@ -72,11 +72,25 @@ func (h *handler) AddClasses(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if err != nil {
-		log.Println(err)
-		http.Error(w, err.Error(), http.StatusInternalServerError)
+		log.Printf("add classes: %v", err)
+		http.Error(w, "internal server error", http.StatusInternalServerError)
 		return
 	}
 
+	successCount := 0
+	for _, result := range results {
+		if result.Succeeded {
+			successCount++
+		}
+	}
+
+	status := http.StatusCreated
+
+	//if there is a mix of success and failiure or all failiure, status is mutli-status
+	if successCount < len(results) {
+		status = http.StatusMultiStatus
+	}
+
 	//write out json
-	json.Write(w, http.StatusCreated, enrollmentLog)
+	json.Write(w, status, results)
 }

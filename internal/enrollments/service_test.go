@@ -3,11 +3,11 @@ package enrollments
 import (
 	"context"
 	"errors"
-	"reflect"
 	"testing"
 	"time"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/pashagolub/pgxmock/v5"
 	repo "github.com/sambennett04/students/internal/adapters/postgresql/sqlc"
 )
@@ -29,7 +29,7 @@ func newMockService(t *testing.T) (pgxmock.PgxPoolIface, Service) {
 	return mock, NewService(repo.New(mock), mock)
 }
 
-// expectStudentLookup configures a successful transaction-bound student lookup.
+// expectStudentLookup configures a successful student lookup.
 func expectStudentLookup(mock pgxmock.PgxPoolIface, studentID int32) {
 	mock.ExpectQuery(getStudentSQL).
 		WithArgs(studentID).
@@ -41,14 +41,13 @@ func expectStudentLookup(mock pgxmock.PgxPoolIface, studentID int32) {
 // expectSuccessfulEnrollment configures all SQLC calls for one committed enrollment.
 func expectSuccessfulEnrollment(mock pgxmock.PgxPoolIface, studentID, classID int32, enrolledAt time.Time) {
 	mock.ExpectBegin()
-	expectStudentLookup(mock, studentID)
+	mock.ExpectExec(reserveClassSeatSQL).
+		WithArgs(classID).
+		WillReturnResult(pgxmock.NewResult("UPDATE", 1))
 	mock.ExpectQuery(enrollInClassSQL).
 		WithArgs(studentID, classID).
 		WillReturnRows(pgxmock.NewRows([]string{"student_id", "class_id", "enrolled_at"}).
 			AddRow(studentID, classID, enrolledAt))
-	mock.ExpectExec(reserveClassSeatSQL).
-		WithArgs(classID).
-		WillReturnResult(pgxmock.NewResult("UPDATE", 1))
 	mock.ExpectCommit()
 	mock.ExpectRollback()
 }
@@ -65,6 +64,7 @@ func assertExpectations(t *testing.T, mock pgxmock.PgxPoolIface) {
 func TestService_AddClasses(t *testing.T) {
 	mock, service := newMockService(t)
 	enrolledAt := time.Date(2026, time.August, 22, 12, 0, 0, 0, time.UTC)
+	expectStudentLookup(mock, 7)
 	expectSuccessfulEnrollment(mock, 7, 11, enrolledAt)
 
 	got, err := service.AddClasses(context.Background(), AddClassesInput{StudentID: 7, ClassIDs: []int32{11}})
@@ -97,12 +97,10 @@ func TestService_AddClasses_DuplicateClassIDs(t *testing.T) {
 	assertExpectations(t, mock)
 }
 
-// verifies a missing student rolls back, stops the batch, and returns a top-level error.
+// verifies a missing student stops the batch before any transaction begins.
 func TestService_AddClasses_StudentNotFound(t *testing.T) {
 	mock, service := newMockService(t)
-	mock.ExpectBegin()
 	mock.ExpectQuery(getStudentSQL).WithArgs(int32(7)).WillReturnError(pgx.ErrNoRows)
-	mock.ExpectRollback()
 
 	got, err := service.AddClasses(context.Background(), AddClassesInput{StudentID: 7, ClassIDs: []int32{11, 12}})
 	if !errors.Is(err, ErrStudentNotFound) {
@@ -114,109 +112,151 @@ func TestService_AddClasses_StudentNotFound(t *testing.T) {
 	assertExpectations(t, mock)
 }
 
-// verifies transaction failures become per-class results and later classes continue.
-func TestService_AddClasses_MixedResults(t *testing.T) {
+// verifies unexpected student lookup failures abort before any transaction begins.
+func TestService_AddClasses_StudentLookupError(t *testing.T) {
 	mock, service := newMockService(t)
-	wantErr := errors.New("database unavailable")
-	mock.ExpectBegin().WillReturnError(wantErr)
-	enrolledAt := time.Date(2026, time.August, 22, 12, 0, 0, 0, time.UTC)
-	expectSuccessfulEnrollment(mock, 7, 12, enrolledAt)
+	wantErr := errors.New("student lookup failed")
+	mock.ExpectQuery(getStudentSQL).WithArgs(int32(7)).WillReturnError(wantErr)
 
-	got, err := service.AddClasses(context.Background(), AddClassesInput{StudentID: 7, ClassIDs: []int32{11, 12}})
-	if err != nil {
-		t.Fatalf("AddClasses returned an unexpected top-level error: %v", err)
+	got, err := service.AddClasses(context.Background(), AddClassesInput{StudentID: 7, ClassIDs: []int32{11}})
+	if !errors.Is(err, wantErr) {
+		t.Fatalf("expected wrapped student lookup error; got %v", err)
 	}
-	if len(got) != 2 {
-		t.Fatalf("expected two results; got %+v", got)
-	}
-	want := []EnrollmentLogItem{
-		{ClassID: 11, Succeeded: false, Error: wantErr.Error()},
-		{ClassID: 12, Succeeded: true, Enrollment: got[1].Enrollment},
-	}
-	if !reflect.DeepEqual(got, want) {
-		t.Errorf("expected results %+v; got %+v", want, got)
+	if got != nil {
+		t.Errorf("expected no results; got %+v", got)
 	}
 	assertExpectations(t, mock)
 }
 
-// verifies failures after beginning a transaction roll back and return failed results.
-func TestService_AddClasses_TransactionalFailures(t *testing.T) {
+// verifies expected class failures are sanitized and later classes continue.
+func TestService_AddClasses_MixedResults(t *testing.T) {
+	mock, service := newMockService(t)
+	expectStudentLookup(mock, 7)
+
+	mock.ExpectBegin()
+	mock.ExpectExec(reserveClassSeatSQL).WithArgs(int32(11)).WillReturnResult(pgxmock.NewResult("UPDATE", 0))
+	mock.ExpectRollback()
+
+	mock.ExpectBegin()
+	mock.ExpectExec(reserveClassSeatSQL).WithArgs(int32(12)).WillReturnResult(pgxmock.NewResult("UPDATE", 1))
+	mock.ExpectQuery(enrollInClassSQL).WithArgs(int32(7), int32(12)).WillReturnError(&pgconn.PgError{
+		Code: "23505", ConstraintName: "enrollments_pkey", Message: "raw duplicate detail",
+	})
+	mock.ExpectRollback()
+
+	mock.ExpectBegin()
+	mock.ExpectExec(reserveClassSeatSQL).WithArgs(int32(13)).WillReturnResult(pgxmock.NewResult("UPDATE", 1))
+	mock.ExpectQuery(enrollInClassSQL).WithArgs(int32(7), int32(13)).WillReturnError(&pgconn.PgError{
+		Code: "23503", ConstraintName: "enrollments_class_id_fkey", Message: "raw foreign key detail",
+	})
+	mock.ExpectRollback()
+
+	enrolledAt := time.Date(2026, time.August, 22, 12, 0, 0, 0, time.UTC)
+	expectSuccessfulEnrollment(mock, 7, 14, enrolledAt)
+
+	got, err := service.AddClasses(context.Background(), AddClassesInput{StudentID: 7, ClassIDs: []int32{11, 12, 13, 14}})
+	if err != nil {
+		t.Fatalf("AddClasses returned an unexpected top-level error: %v", err)
+	}
+	if len(got) != 4 {
+		t.Fatalf("expected four results; got %+v", got)
+	}
+	if got[0].Succeeded || got[0].Error != ErrClassUnavailable.Error() {
+		t.Errorf("expected safe unavailable result; got %+v", got[0])
+	}
+	if got[1].Succeeded || got[1].Error != ErrAlreadyEnrolled.Error() {
+		t.Errorf("expected safe already-enrolled result; got %+v", got[1])
+	}
+	if got[2].Succeeded || got[2].Error != ErrClassUnavailable.Error() {
+		t.Errorf("expected safe class foreign-key result; got %+v", got[2])
+	}
+	if !got[3].Succeeded || got[3].Enrollment == nil {
+		t.Errorf("expected final enrollment to succeed; got %+v", got[3])
+	}
+	assertExpectations(t, mock)
+}
+
+// verifies a concurrent student deletion is translated into the top-level not-found error.
+func TestService_AddClasses_StudentForeignKeyViolation(t *testing.T) {
+	mock, service := newMockService(t)
+	expectStudentLookup(mock, 7)
+	mock.ExpectBegin()
+	mock.ExpectExec(reserveClassSeatSQL).WithArgs(int32(11)).WillReturnResult(pgxmock.NewResult("UPDATE", 1))
+	mock.ExpectQuery(enrollInClassSQL).WithArgs(int32(7), int32(11)).WillReturnError(&pgconn.PgError{
+		Code: "23503", ConstraintName: "enrollments_student_id_fkey", Message: "raw foreign key detail",
+	})
+	mock.ExpectRollback()
+
+	got, err := service.AddClasses(context.Background(), AddClassesInput{StudentID: 7, ClassIDs: []int32{11}})
+	if !errors.Is(err, ErrStudentNotFound) {
+		t.Fatalf("expected ErrStudentNotFound; got %v", err)
+	}
+	if got != nil {
+		t.Errorf("expected no results; got %+v", got)
+	}
+	assertExpectations(t, mock)
+}
+
+// verifies unexpected transaction failures abort the batch without entering the response log.
+func TestService_AddClasses_UnexpectedTransactionalFailures(t *testing.T) {
 	tests := []struct {
 		name    string
-		setup   func(pgxmock.PgxPoolIface)
+		setup   func(pgxmock.PgxPoolIface, error)
 		wantErr error
 	}{
 		{
-			name:    "student lookup error",
-			wantErr: errors.New("student lookup failed"),
-			setup: func(mock pgxmock.PgxPoolIface) {
-				mock.ExpectBegin()
-				mock.ExpectQuery(getStudentSQL).WithArgs(int32(7)).WillReturnError(errors.New("student lookup failed"))
-				mock.ExpectRollback()
+			name: "begin error",
+			setup: func(mock pgxmock.PgxPoolIface, wantErr error) {
+				mock.ExpectBegin().WillReturnError(wantErr)
 			},
+			wantErr: errors.New("database unavailable"),
 		},
 		{
-			name:    "enrollment query error",
-			wantErr: errors.New("enrollment failed"),
-			setup: func(mock pgxmock.PgxPoolIface) {
+			name: "seat reservation error",
+			setup: func(mock pgxmock.PgxPoolIface, wantErr error) {
 				mock.ExpectBegin()
-				expectStudentLookup(mock, 7)
-				mock.ExpectQuery(enrollInClassSQL).WithArgs(int32(7), int32(11)).WillReturnError(errors.New("enrollment failed"))
+				mock.ExpectExec(reserveClassSeatSQL).WithArgs(int32(11)).WillReturnError(wantErr)
 				mock.ExpectRollback()
 			},
-		},
-		{
-			name:    "seat reservation error",
 			wantErr: errors.New("seat update failed"),
-			setup: func(mock pgxmock.PgxPoolIface) {
-				mock.ExpectBegin()
-				expectStudentLookup(mock, 7)
-				mock.ExpectQuery(enrollInClassSQL).WithArgs(int32(7), int32(11)).WillReturnRows(
-					pgxmock.NewRows([]string{"student_id", "class_id", "enrolled_at"}).AddRow(7, 11, time.Now()),
-				)
-				mock.ExpectExec(reserveClassSeatSQL).WithArgs(int32(11)).WillReturnError(errors.New("seat update failed"))
-				mock.ExpectRollback()
-			},
 		},
 		{
-			name:    "class unavailable",
-			wantErr: ErrClassUnavailable,
-			setup: func(mock pgxmock.PgxPoolIface) {
+			name: "unrecognized enrollment error",
+			setup: func(mock pgxmock.PgxPoolIface, wantErr error) {
 				mock.ExpectBegin()
-				expectStudentLookup(mock, 7)
-				mock.ExpectQuery(enrollInClassSQL).WithArgs(int32(7), int32(11)).WillReturnRows(
-					pgxmock.NewRows([]string{"student_id", "class_id", "enrolled_at"}).AddRow(7, 11, time.Now()),
-				)
-				mock.ExpectExec(reserveClassSeatSQL).WithArgs(int32(11)).WillReturnResult(pgxmock.NewResult("UPDATE", 0))
-				mock.ExpectRollback()
-			},
-		},
-		{
-			name:    "commit error",
-			wantErr: errors.New("commit failed"),
-			setup: func(mock pgxmock.PgxPoolIface) {
-				mock.ExpectBegin()
-				expectStudentLookup(mock, 7)
-				mock.ExpectQuery(enrollInClassSQL).WithArgs(int32(7), int32(11)).WillReturnRows(
-					pgxmock.NewRows([]string{"student_id", "class_id", "enrolled_at"}).AddRow(7, 11, time.Now()),
-				)
 				mock.ExpectExec(reserveClassSeatSQL).WithArgs(int32(11)).WillReturnResult(pgxmock.NewResult("UPDATE", 1))
-				mock.ExpectCommit().WillReturnError(errors.New("commit failed"))
+				mock.ExpectQuery(enrollInClassSQL).WithArgs(int32(7), int32(11)).WillReturnError(wantErr)
 				mock.ExpectRollback()
 			},
+			wantErr: &pgconn.PgError{Code: "23505", ConstraintName: "another_constraint", Message: "internal detail"},
+		},
+		{
+			name: "commit error",
+			setup: func(mock pgxmock.PgxPoolIface, wantErr error) {
+				mock.ExpectBegin()
+				mock.ExpectExec(reserveClassSeatSQL).WithArgs(int32(11)).WillReturnResult(pgxmock.NewResult("UPDATE", 1))
+				mock.ExpectQuery(enrollInClassSQL).WithArgs(int32(7), int32(11)).WillReturnRows(
+					pgxmock.NewRows([]string{"student_id", "class_id", "enrolled_at"}).AddRow(7, 11, time.Now()),
+				)
+				mock.ExpectCommit().WillReturnError(wantErr)
+				mock.ExpectRollback()
+			},
+			wantErr: errors.New("commit failed"),
 		},
 	}
 
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
 			mock, service := newMockService(t)
-			test.setup(mock)
+			expectStudentLookup(mock, 7)
+			test.setup(mock, test.wantErr)
+
 			got, err := service.AddClasses(context.Background(), AddClassesInput{StudentID: 7, ClassIDs: []int32{11}})
-			if err != nil {
-				t.Fatalf("expected per-class error result; got top-level error %v", err)
+			if !errors.Is(err, test.wantErr) {
+				t.Fatalf("expected wrapped error %v; got %v", test.wantErr, err)
 			}
-			if len(got) != 1 || got[0].Succeeded || got[0].Error != test.wantErr.Error() {
-				t.Errorf("expected failed result containing %q; got %+v", test.wantErr.Error(), got)
+			if got != nil {
+				t.Errorf("expected no response log for unexpected error; got %+v", got)
 			}
 			assertExpectations(t, mock)
 		})

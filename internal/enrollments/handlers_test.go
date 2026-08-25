@@ -130,10 +130,11 @@ func TestHandler_AddClasses_ServiceErrors(t *testing.T) {
 		name       string
 		err        error
 		wantStatus int
+		wantBody   string
 	}{
-		{name: "duplicate classes", err: ErrDuplicateClassIDs, wantStatus: http.StatusBadRequest},
-		{name: "missing student", err: ErrStudentNotFound, wantStatus: http.StatusNotFound},
-		{name: "unexpected error", err: errors.New("service unavailable"), wantStatus: http.StatusInternalServerError},
+		{name: "duplicate classes", err: ErrDuplicateClassIDs, wantStatus: http.StatusBadRequest, wantBody: ErrDuplicateClassIDs.Error()},
+		{name: "missing student", err: ErrStudentNotFound, wantStatus: http.StatusNotFound, wantBody: ErrStudentNotFound.Error()},
+		{name: "unexpected error", err: errors.New("raw database detail"), wantStatus: http.StatusInternalServerError, wantBody: "internal server error"},
 	}
 
 	for _, test := range tests {
@@ -144,6 +145,9 @@ func TestHandler_AddClasses_ServiceErrors(t *testing.T) {
 			recorder := serveAddClasses(service, "7", `{"class_ids":[11]}`)
 			if recorder.Code != test.wantStatus {
 				t.Errorf("expected status %d; got %d", test.wantStatus, recorder.Code)
+			}
+			if got := strings.TrimSpace(recorder.Body.String()); got != test.wantBody {
+				t.Errorf("expected response body %q; got %q", test.wantBody, got)
 			}
 		})
 	}
