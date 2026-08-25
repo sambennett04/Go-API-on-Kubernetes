@@ -48,6 +48,7 @@ func (app *application) mount() http.Handler {
 	r.Post("/students", studentsHandler.EnrollStudentInUniv)
 	r.Get("/students/{student_id}", studentsHandler.GetStudent)
 	r.Delete("/students/{student_id}", studentsHandler.DeleteStudent)
+	r.Get("/students/{student_id}/classes", studentsHandler.ListClasses)
 
 	//classes
 	classesService := classes.NewService(queries)

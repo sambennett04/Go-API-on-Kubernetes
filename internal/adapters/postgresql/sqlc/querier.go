@@ -17,6 +17,7 @@ type Querier interface {
 	GetClass(ctx context.Context, classID int32) (Class, error)
 	GetStudent(ctx context.Context, studentID int32) (Student, error)
 	ListClasses(ctx context.Context, arg ListClassesParams) ([]Class, error)
+	ListStudentClasses(ctx context.Context, studentID int32) ([]Class, error)
 	ListStudents(ctx context.Context, arg ListStudentsParams) ([]Student, error)
 	ReserveClassSeat(ctx context.Context, classID int32) (int64, error)
 }

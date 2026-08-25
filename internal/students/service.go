@@ -39,6 +39,7 @@ type EnrollStudentInput struct {
 // such as the HTTP handler layer.
 type Service interface {
 	ListStudents(ctx context.Context, input ListStudentsInput) ([]repo.Student, error)
+	ListClasses(ctx context.Context, studentID int32) ([]repo.Class, error)
 	GetStudent(ctx context.Context, studentID int32) (repo.Student, error)
 	DeleteStudent(ctx context.Context, studentID int32) error
 	EnrollStudentInUniv(ctx context.Context, input EnrollStudentInput) (repo.Student, error)
@@ -46,6 +47,7 @@ type Service interface {
 
 type repository interface {
 	ListStudents(ctx context.Context, arg repo.ListStudentsParams) ([]repo.Student, error)
+	ListStudentClasses(ctx context.Context, studentID int32) ([]repo.Class, error)
 	GetStudent(ctx context.Context, studentID int32) (repo.Student, error)
 	DeleteStudent(ctx context.Context, studentID int32) (int64, error)
 	EnrollStudentInUniv(ctx context.Context, arg repo.EnrollStudentInUnivParams) (repo.Student, error)
@@ -73,6 +75,11 @@ func (s *svc) ListStudents(ctx context.Context, input ListStudentsInput) ([]repo
 		ResultLimit:  input.Limit,
 		ResultOffset: input.Offset,
 	})
+}
+
+// ListClasses retrieves the classes in which a student is enrolled.
+func (s *svc) ListClasses(ctx context.Context, studentID int32) ([]repo.Class, error) {
+	return s.repo.ListStudentClasses(ctx, studentID)
 }
 
 // GetStudent retrieves one student by ID.

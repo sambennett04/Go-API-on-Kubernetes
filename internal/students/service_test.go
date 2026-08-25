@@ -3,6 +3,7 @@ package students
 import (
 	"context"
 	"errors"
+	"reflect"
 	"testing"
 	"time"
 
@@ -14,8 +15,17 @@ import (
 type fakeQuerier struct {
 	enrollStudentInUnivFn func(context.Context, repo.EnrollStudentInUnivParams) (repo.Student, error)
 	listStudentsFn        func(context.Context, repo.ListStudentsParams) ([]repo.Student, error)
+	listStudentClassesFn  func(context.Context, int32) ([]repo.Class, error)
 	getStudentFn          func(context.Context, int32) (repo.Student, error)
 	deleteStudentFn       func(context.Context, int32) (int64, error)
+}
+
+func (f *fakeQuerier) ListStudentClasses(ctx context.Context, studentID int32) ([]repo.Class, error) {
+	if f.listStudentClassesFn == nil {
+		panic("ListStudentClasses should not be called")
+	}
+
+	return f.listStudentClassesFn(ctx, studentID)
 }
 
 func (f *fakeQuerier) EnrollStudentInUniv(
@@ -185,6 +195,56 @@ func TestService_ListStudents_InvalidPagination(t *testing.T) {
 		if !errors.Is(err, ErrInvalidPagination) {
 			t.Errorf("expected ErrInvalidPagination for %+v; got %v", input, err)
 		}
+	}
+}
+
+// verifies student class listing delegates to the repository and returns its result unchanged.
+func TestService_ListClasses(t *testing.T) {
+	want := []repo.Class{{ID: 11}, {ID: 12}}
+	repository := &fakeQuerier{listStudentClassesFn: func(_ context.Context, studentID int32) ([]repo.Class, error) {
+		if studentID != 7 {
+			t.Errorf("expected student ID 7; got %d", studentID)
+		}
+		return want, nil
+	}}
+
+	got, err := NewService(repository).ListClasses(context.Background(), 7)
+	if err != nil {
+		t.Fatalf("ListClasses returned an unexpected error: %v", err)
+	}
+	if !reflect.DeepEqual(got, want) {
+		t.Errorf("expected classes %+v; got %+v", want, got)
+	}
+}
+
+// verifies an empty repository result is returned unchanged.
+func TestService_ListClasses_Empty(t *testing.T) {
+	repository := &fakeQuerier{listStudentClassesFn: func(context.Context, int32) ([]repo.Class, error) {
+		return nil, nil
+	}}
+
+	got, err := NewService(repository).ListClasses(context.Background(), 7)
+	if err != nil {
+		t.Fatalf("ListClasses returned an unexpected error: %v", err)
+	}
+	if got != nil {
+		t.Errorf("expected nil classes; got %+v", got)
+	}
+}
+
+// verifies repository errors are returned to the caller.
+func TestService_ListClasses_RepositoryError(t *testing.T) {
+	wantErr := errors.New("repository unavailable")
+	repository := &fakeQuerier{listStudentClassesFn: func(context.Context, int32) ([]repo.Class, error) {
+		return nil, wantErr
+	}}
+
+	got, err := NewService(repository).ListClasses(context.Background(), 7)
+	if !errors.Is(err, wantErr) {
+		t.Fatalf("expected repository error %v; got %v", wantErr, err)
+	}
+	if got != nil {
+		t.Errorf("expected no classes; got %+v", got)
 	}
 }
 

@@ -33,6 +33,13 @@ INSERT INTO students (
 )
 RETURNING *;
 
+-- name: ListStudentClasses :many
+SELECT classes.*
+FROM classes
+JOIN enrollments ON enrollments.class_id = classes.id
+WHERE enrollments.student_id = sqlc.arg(student_id)
+ORDER BY classes.id;
+
 -- name: ListClasses :many
 SELECT *
 FROM classes

@@ -216,6 +216,40 @@ func (q *Queries) ListClasses(ctx context.Context, arg ListClassesParams) ([]Cla
 	return items, nil
 }
 
+const listStudentClasses = `-- name: ListStudentClasses :many
+SELECT classes.id, classes.name, classes.description, classes.total_seats, classes.seats_taken
+FROM classes
+JOIN enrollments ON enrollments.class_id = classes.id
+WHERE enrollments.student_id = $1
+ORDER BY classes.id
+`
+
+func (q *Queries) ListStudentClasses(ctx context.Context, studentID int32) ([]Class, error) {
+	rows, err := q.db.Query(ctx, listStudentClasses, studentID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []Class
+	for rows.Next() {
+		var i Class
+		if err := rows.Scan(
+			&i.ID,
+			&i.Name,
+			&i.Description,
+			&i.TotalSeats,
+			&i.SeatsTaken,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listStudents = `-- name: ListStudents :many
 SELECT id, first_name, last_name, classification, date_of_birth
 FROM students

@@ -18,9 +18,18 @@ import (
 
 type fakeService struct {
 	listStudentsFn        func(context.Context, ListStudentsInput) ([]repo.Student, error)
+	listClassesFn         func(context.Context, int32) ([]repo.Class, error)
 	getStudentFn          func(context.Context, int32) (repo.Student, error)
 	deleteStudentFn       func(context.Context, int32) error
 	enrollStudentInUnivFn func(context.Context, EnrollStudentInput) (repo.Student, error)
+}
+
+func (f *fakeService) ListClasses(ctx context.Context, studentID int32) ([]repo.Class, error) {
+	if f.listClassesFn == nil {
+		panic("ListClasses should not be called")
+	}
+
+	return f.listClassesFn(ctx, studentID)
 }
 
 func (f *fakeService) ListStudents(
@@ -153,6 +162,97 @@ func TestHandler_ListStudents_ServiceError(t *testing.T) {
 			http.StatusInternalServerError,
 			response.StatusCode,
 		)
+	}
+}
+
+// serveListClasses routes a request through Chi so path parameters are available.
+func serveListClasses(service Service, studentID string) *httptest.ResponseRecorder {
+	router := chi.NewRouter()
+	router.Get("/students/{student_id}/classes", NewHandler(service).ListClasses)
+	recorder := httptest.NewRecorder()
+	request := httptest.NewRequest(http.MethodGet, "/students/"+studentID+"/classes", nil)
+	router.ServeHTTP(recorder, request)
+	return recorder
+}
+
+// verifies a valid student ID returns the repository classes as JSON.
+func TestHandler_ListClasses(t *testing.T) {
+	want := []repo.Class{{ID: 11, Name: "Biology", Description: "Introductory biology", TotalSeats: 20, SeatsTaken: 7}}
+	serviceCalled := false
+	service := &fakeService{listClassesFn: func(_ context.Context, studentID int32) ([]repo.Class, error) {
+		serviceCalled = true
+		if studentID != 7 {
+			t.Errorf("expected student ID 7; got %d", studentID)
+		}
+		return want, nil
+	}}
+
+	recorder := serveListClasses(service, "7")
+
+	if !serviceCalled {
+		t.Fatal("expected ListClasses service method to be called")
+	}
+	if recorder.Code != http.StatusOK {
+		t.Fatalf("expected status %d; got %d", http.StatusOK, recorder.Code)
+	}
+	if recorder.Header().Get("Content-Type") != "application/json" {
+		t.Errorf("expected JSON content type; got %q", recorder.Header().Get("Content-Type"))
+	}
+	var got []repo.Class
+	if err := json.NewDecoder(recorder.Body).Decode(&got); err != nil {
+		t.Fatalf("decode response body: %v", err)
+	}
+	if !reflect.DeepEqual(got, want) {
+		t.Errorf("expected classes %+v; got %+v", want, got)
+	}
+}
+
+// verifies an empty service result is returned unchanged with a 200 response.
+func TestHandler_ListClasses_Empty(t *testing.T) {
+	service := &fakeService{listClassesFn: func(context.Context, int32) ([]repo.Class, error) {
+		return nil, nil
+	}}
+
+	recorder := serveListClasses(service, "7")
+
+	if recorder.Code != http.StatusOK {
+		t.Fatalf("expected status %d; got %d", http.StatusOK, recorder.Code)
+	}
+	var got []repo.Class
+	if err := json.NewDecoder(recorder.Body).Decode(&got); err != nil {
+		t.Fatalf("decode response body: %v", err)
+	}
+	if got != nil {
+		t.Errorf("expected nil classes; got %+v", got)
+	}
+}
+
+// verifies invalid student IDs return 400 without service delegation.
+func TestHandler_ListClasses_InvalidStudentID(t *testing.T) {
+	studentIDs := []string{"invalid", "0", "-1", "2147483648"}
+	for _, studentID := range studentIDs {
+		t.Run(studentID, func(t *testing.T) {
+			recorder := serveListClasses(&fakeService{}, studentID)
+			if recorder.Code != http.StatusBadRequest {
+				t.Errorf("expected status %d; got %d", http.StatusBadRequest, recorder.Code)
+			}
+		})
+	}
+}
+
+// verifies service failures return a generic 500 response.
+func TestHandler_ListClasses_ServiceError(t *testing.T) {
+	service := &fakeService{listClassesFn: func(context.Context, int32) ([]repo.Class, error) {
+		return nil, errors.New("raw database detail")
+	}}
+
+	recorder := serveListClasses(service, "7")
+
+	if recorder.Code != http.StatusInternalServerError {
+		t.Fatalf("expected status %d; got %d", http.StatusInternalServerError, recorder.Code)
+	}
+	if got := strings.TrimSpace(recorder.Body.String()); got != "internal server error" {
+		t.Errorf("expected generic error response; got %q", got)
 	}
 }
 

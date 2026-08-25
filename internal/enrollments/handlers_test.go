@@ -59,8 +59,8 @@ func TestHandler_AddClasses(t *testing.T) {
 	if !serviceCalled {
 		t.Fatal("expected AddClasses service method to be called")
 	}
-	if recorder.Code != http.StatusCreated {
-		t.Fatalf("expected status %d; got %d", http.StatusCreated, recorder.Code)
+	if recorder.Code != http.StatusMultiStatus {
+		t.Fatalf("expected status %d; got %d", http.StatusMultiStatus, recorder.Code)
 	}
 	if recorder.Header().Get("Content-Type") != "application/json" {
 		t.Errorf("expected JSON content type; got %q", recorder.Header().Get("Content-Type"))

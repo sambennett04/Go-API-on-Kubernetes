@@ -48,6 +48,24 @@ func (h *handler) ListStudents(w http.ResponseWriter, r *http.Request) {
 	json.Write(w, http.StatusOK, students)
 }
 
+// ListClasses handles GET /students/{student_id}/classes.
+func (h *handler) ListClasses(w http.ResponseWriter, r *http.Request) {
+	studentID, err := httpx.ParseID(chi.URLParam(r, "student_id"))
+	if err != nil {
+		http.Error(w, "invalid student id", http.StatusBadRequest)
+		return
+	}
+
+	classes, err := h.service.ListClasses(r.Context(), studentID)
+	if err != nil {
+		log.Printf("list student classes: %v", err)
+		http.Error(w, "internal server error", http.StatusInternalServerError)
+		return
+	}
+
+	json.Write(w, http.StatusOK, classes)
+}
+
 // GetStudent handles GET /students/{student_id}.
 func (h *handler) GetStudent(w http.ResponseWriter, r *http.Request) {
 	studentID, err := httpx.ParseID(chi.URLParam(r, "student_id"))
